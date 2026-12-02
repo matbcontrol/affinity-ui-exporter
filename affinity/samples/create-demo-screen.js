@@ -5,7 +5,7 @@
 // baked (gradient overlay), frame text with coloured, bold and italic runs and paragraph spacing, Add / Multiply /
 // Overlay blend modes, a group kept as a container (button with a live label), a group baked whole (badge with an
 // effect), an artboard fill, elements anchored to the corners and edges of the screen (a HUD group, corner decoration, a
-// bar that stretches), 9-sliced panels, and [mock] / [bake] / [stretch:x] / [9slice:28] layer tags. Its export is the package sample and the fixture of the
+// bar that stretches), 9-sliced panels, a group whose layers become separate objects, and [mock] / [bake] / [stretch:x] / [9slice:28] / [split] layer tags. Its export is the package sample and the fixture of the
 // importer tests.
 //
 // Run inside Affinity 3.3+ (Scripts panel, or `node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js`).
@@ -270,6 +270,11 @@ if (doc) {
   step('bottom bar [stretch:x]', () => {
     const n = shape('Bottom bar [stretch:x]', roundedRect(W - 320, 36, 18), [160, H - 54, W - 320, 36], solid(rgba(20, 24, 46, 220)));
     outerShadow(n, { radius: 6, offset: 2, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.5 });
+  });
+
+  step('slots [split] (one object per slot)', () => {
+    const slots = container('Slots [split]');
+    for (let i = 0; i < 3; i++) shape('Slot ' + (i + 1), roundedRect(72, 72, 14), [170 + i * 84, H - 150, 72, 72], solid(rgba(20, 24, 46, 220)), slots);
   });
 
   step('HUD (group spread over the screen)', () => {

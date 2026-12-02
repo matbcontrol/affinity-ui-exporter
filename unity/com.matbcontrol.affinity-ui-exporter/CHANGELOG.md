@@ -22,6 +22,11 @@ First version.
   that belongs to different places of the screen becomes separate sprites. Files without anchors import as before.
 - 9-slice: the uniform middle of panels, buttons and lines is found on import and cut out of the texture, and the image is
   sliced; layer name tags `[9slice:24]`, `[9slice]` and `[9slice:off]` override it.
+- The painted scene behind the UI (pictures, fog, light, and what an opaque picture hides) is recognised as a mock-up as a
+  whole. Groups with Add / Screen / Multiply layers stay containers so that these layers blend with what is below them.
+  `[split]` turns every layer of a group into an object.
+- Sprites and art text are placed to a fraction of a pixel. Leading set on the characters and tracking between kerned letters
+  come through. Text of one style has no rich text tags, so it keeps its look when code replaces it.
 - Artboards: one `.affui` screen per artboard (coordinates relative to the artboard, artboard fill as the bottom layer).
 - "Demo Screens" sample (export of `affinity/samples/create-demo-screen.js`, two artboards) and EditMode tests that
   import it.

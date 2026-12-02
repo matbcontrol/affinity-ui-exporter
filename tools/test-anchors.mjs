@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag };`)();
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -84,6 +84,18 @@ const tests = {
     assert.deepEqual(parseSliceTag('24, 16'), { left: 24, top: 16, right: 24, bottom: 16 });
     assert.deepEqual(parseSliceTag('1 2 3 4.5'), { left: 1, top: 2, right: 3, bottom: 4.5 });
     for (const wrong of ['', 'auto', '1,2,3', '-4']) assert.equal(parseSliceTag(wrong), null, wrong);
+  },
+  'the scene behind the UI'() {
+    const ui = { painting: false }, picture = { painting: true, filled: 1, opaque: 1 }, fog = { painting: true, filled: 0.9, opaque: 0 }, rays = { painting: true, filled: 0.2, opaque: 0 };
+    const end = (...items) => { const r = sceneEnd(items); return [r.end, r.hiding.length, r.reference - items.length]; };
+    assert.deepEqual(end(ui, ui), [0, 0, 0]);
+    assert.deepEqual(end(picture, ui, ui), [1, 0, 0]);
+    assert.deepEqual(end(picture, rays, fog, ui), [3, 0, 0]); // an effect between paintings
+    assert.deepEqual(end(picture, fog, rays, ui), [2, 0, 0]); // a frame or a HUD in one picture is kept
+    assert.deepEqual(end(picture, ui, fog), [1, 0, 0]); // a vignette over the UI is part of it
+    assert.deepEqual(end(picture, ui, ui, picture, fog, ui), [5, 1, 0]); // an older version of the UI under the new scene
+    assert.deepEqual(end(ui, ui, picture, ui), [3, 1, 0]);
+    assert.deepEqual(end(picture, ui, ui, picture), [1, 0, -1]); // a screenshot laid over everything
   },
   'without inference only tags count'() {
     assert.deepEqual(anchors([item(0, 0, W, H), item(1680, 30, 200, 80), item(1680, 960, 200, 80, { tag: parseAnchorTags({ anchor: 'bottom-right' }) })], false),

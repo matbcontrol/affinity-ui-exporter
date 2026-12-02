@@ -100,16 +100,21 @@ document background must be transparent (document setup); the exporter reports i
 | `[mock]` | not exported (mock-up, reference) |
 | `[bake]` | baked even if it is text |
 | `[live]` | text stays live even if TextMeshPro cannot reproduce its effects |
+| `[split]` | on a group: every layer in it becomes an object of its own (inventory slots, rows of buttons) |
 | `[anchor:top-left]`, `[anchor:right]`, `[anchor:bottom]`, `[anchor:center]`, ... | anchored to this corner, edge or the middle of its parent |
 | `[stretch]`, `[stretch:x]`, `[stretch:y]` | keeps its margins to both sides and changes its size with the parent |
 | `[9slice:24]`, `[9slice:24,16]`, `[9slice:8,16,24,16]` | own sprite with these borders, in document pixels from the edges of the shape (all sides; horizontal and vertical; left, top, right, bottom) |
 | `[9slice]`, `[9slice:off]` | own sprite with borders found automatically; own sprite that is never sliced |
 
 Automatic rules:
-- full-screen rasters at the bottom of the screen are treated as mock-up backgrounds;
+- the painted scene behind the UI is a mock-up and not exported: full-screen pictures and effects (fog, light, darkening)
+  from the bottom up, and everything an opaque full-screen picture hides, such as an older version of the UI. The report
+  lists these layers; tag one `[bake]` to keep it. Unity gets the scene as one picture for alignment checks;
 - text with effects TextMeshPro cannot reproduce (gradient overlay, inner shadow, inner glow, a non-normal blend mode)
   is baked;
-- groups with masks, adjustments or effects are baked whole; the report says when they contained text.
+- groups with masks, adjustments or effects are baked whole; the report says when they contained text;
+- other groups without live text become one sprite, unless they contain Add, Screen or Multiply layers, which have to blend
+  with what is below the group.
 
 ### Screens of other sizes and proportions
 
@@ -165,7 +170,9 @@ Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included
    after the font's PostScript name, registers it in the Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), links the
    weights of each family (so a bold word inside regular text uses the real bold font) and reimports all `.affui` files. Without a map entry the importer looks for a TMP font asset by PostScript name, then by
    family, and otherwise falls back with a warning.
-6. Write logic in a **Prefab Variant** of `<Screen>.prefab`. Find elements from code by `AffinityNode.id`.
+6. Write logic in a **Prefab Variant** of `<Screen>.prefab`. Find elements from code by `AffinityNode.id`. Text of one style
+   keeps its look when code sets `text`: font, size, colour and tracking are properties of the component, and tags are only
+   used for parts of another style.
 
 ### Re-exports and Prefab Variants
 
@@ -212,6 +219,9 @@ projects the feature does nothing.
 - Sliced sprites expect the canvas' **Reference Pixels Per Unit** to be 100 (Unity's default); other values scale the borders.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
 - Rotated or skewed text is exported unrotated.
+- Numbers and other text with a gradient overlay are baked, so code cannot change them; `[live]` keeps them live in a plain
+  colour.
+- Text with tracking is drawn without kerning (TextMesh Pro drops the tracking between kerned letters of dynamic fonts).
 - TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
 - Different font families inside one text layer are drawn with the first run's font (weights and italics of the same family are fine).
 - Text frames: the first baseline is placed at the cap height below the top of the frame. This was measured on one

@@ -66,6 +66,7 @@ namespace AffinityUIExporter.Editor.Tests
             var shade = Find(root, "Panel shade");                                               // regrouped: into the button group
             root.Remove(shade);
             J.Arr(Find(root, "Button"), "children").Insert(0, shade);
+            ((Dictionary<string, object>)J.Arr(Find(root, "Button label"), "runs")[0])["tracking"] = 0.45; // new tracking
             Find(root, "Panel shade")["slice"] = false;                                          // [9slice:off]
             Find(root, "Background").Remove("anchor");                                           // covers the screen no more
             Find(root, "Corner left")["anchor"] = new Dictionary<string, object> { { "x", "stretch" }, { "y", "stretch" }, { "cover", true } };
@@ -159,6 +160,16 @@ namespace AffinityUIExporter.Editor.Tests
             Assert.That(variant.GetComponentsInChildren<AffinityNode>(true).Any(n => n.id == _ids["Subtitle"]), Is.False, "removed layer");
             var order = variant.transform.Cast<Transform>().Select(t => t.GetComponent<AffinityNode>()?.id).Where(id => id != null).ToList();
             Assert.That(order.IndexOf(_ids["Title spark"]), Is.LessThan(order.IndexOf(_ids["Title"])), "reordered layers");
+        }
+
+        [Test]
+        public void Tracking_TurnsKerningOff()
+        {
+            // garbage flags in the kerning pairs of dynamic fonts make TMP ignore the character spacing between them
+            var label = Node(Variant, "Button label").GetComponent<TextMeshProUGUI>();
+            Assert.That(label.characterSpacing, Is.EqualTo(45f).Within(0.01f));
+            Assert.That(label.fontFeatures, Is.Empty);
+            Assert.That(Node(Variant, "Title").GetComponent<TextMeshProUGUI>().fontFeatures, Is.Not.Empty);
         }
 
         [Test]
