@@ -17,6 +17,9 @@ First version.
   options; remembered in the document), summary after the export, `outputFolder` setting with a clear error when
   Affinity refuses to write there; `tools/affinity-mcp.mjs run --set key=value` and `save` (adds the script to the
   library).
+- Anchors: inferred from the layout (edges, corners, middle, HUD groups, full-width bars) or set with the layer name tags
+  `[anchor:...]` and `[stretch]`; full screens stretch to their parent, backgrounds cover it (`AffinityCover`), decoration
+  that belongs to different places of the screen becomes separate sprites. Files without anchors import as before.
 - Artboards: one `.affui` screen per artboard (coordinates relative to the artboard, artboard fill as the bottom layer).
 - "Demo Screens" sample (export of `affinity/samples/create-demo-screen.js`, two artboards) and EditMode tests that
   import it.

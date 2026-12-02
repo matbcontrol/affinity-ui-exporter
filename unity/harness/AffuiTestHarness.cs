@@ -13,6 +13,8 @@ using UnityEngine.UI;
 // -affuiStack: base camera with post-processing + overlay UI camera (URP only). In batchmode Unity does not hand
 //   canvases to an overlay camera, so the prefab itself stays invisible there; add -affuiProbeQuad to draw a 50% red
 //   quad with the Affinity UI shader through the overlay camera (gamma blend ~ 0.5*red + 0.5*background in sRGB).
+// -affuiSizes 1440x1080,2340x1080: also render the UI on screens of these sizes (CanvasScaler "Expand") to
+//   <Screen>_ui_only_<size>.png, to check anchors.
 // -affuiCameraRender: render the stack with Camera.Render() instead of a StandardRequest.
 public static class AffuiTestHarness
 {
@@ -68,8 +70,14 @@ public static class AffuiTestHarness
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffinityUIExporter.Editor.AffuiPrefabSync.PrefabPathFor(assetPath));
                 if (prefab == null) throw new Exception("Import produced no prefab for " + assetPath);
                 File.WriteAllText(Path.Combine(outDir, screen + "_hierarchy.txt"), Dump(prefab.transform, 0), Encoding.UTF8);
-                Render(prefab, Path.Combine(outDir, screen + "_with_mock.png"), true);
-                Render(prefab, Path.Combine(outDir, screen + "_ui_only.png"), false);
+                var design = AssetDatabase.LoadAssetAtPath<AffinityUIExporter.Editor.AffuiScreen>(assetPath).size;
+                Render(prefab, design, design, Path.Combine(outDir, screen + "_with_mock.png"), true);
+                Render(prefab, design, design, Path.Combine(outDir, screen + "_ui_only.png"), false);
+                foreach (string s in (OptArg("-affuiSizes") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var wh = s.Split('x');
+                    Render(prefab, design, new Vector2(int.Parse(wh[0]), int.Parse(wh[1])), Path.Combine(outDir, screen + "_ui_only_" + s + ".png"), false);
+                }
             }
         }
         catch (Exception e)
@@ -100,7 +108,7 @@ public static class AffuiTestHarness
         var sb = new StringBuilder();
         var rt = t as RectTransform;
         sb.Append(new string(' ', depth * 2)).Append(t.name);
-        if (rt != null) sb.Append($"  pos={rt.anchoredPosition} size={rt.sizeDelta}");
+        if (rt != null) sb.Append($"  anchors={rt.anchorMin}-{rt.anchorMax} pos={rt.anchoredPosition} size={rt.sizeDelta}");
         foreach (var c in t.GetComponents<Component>())
             if (!(c is Transform)) sb.Append(' ').Append(c.GetType().Name);
         var tmp = t.GetComponent<TMP_Text>();
@@ -110,9 +118,8 @@ public static class AffuiTestHarness
         return sb.ToString();
     }
 
-    private static void Render(GameObject prefab, string outPng, bool showMock)
+    private static void Render(GameObject prefab, Vector2 design, Vector2 size, string outPng, bool showMock)
     {
-        var size = ((RectTransform)prefab.transform).sizeDelta;
         int w = Mathf.RoundToInt(size.x), h = Mathf.RoundToInt(size.y);
 
         var camGo = new GameObject("RenderCamera");
@@ -145,8 +152,8 @@ public static class AffuiTestHarness
         }
         var scaler = canvasGo.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(w, h);
-        scaler.matchWidthOrHeight = 0.5f;
+        scaler.referenceResolution = design;
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
 
         var inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
         inst.transform.SetParent(canvasGo.transform, false);

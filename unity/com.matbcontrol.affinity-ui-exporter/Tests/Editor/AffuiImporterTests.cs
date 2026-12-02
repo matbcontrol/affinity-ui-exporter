@@ -96,14 +96,16 @@ namespace AffinityUIExporter.Editor.Tests
         }
 
         [Test]
-        public void Root_HasScreenSize()
+        public void FullScreens_StretchToTheirParent_PopupsKeepTheirSize()
         {
             foreach (var s in _screens)
             {
                 var screen = J.Obj(s.json, "screen");
-                var size = ((RectTransform)s.prefab.transform).sizeDelta;
-                Assert.That(size.x, Is.EqualTo(J.Num(screen, "width")).Within(0.01f), s.name);
-                Assert.That(size.y, Is.EqualTo(J.Num(screen, "height")).Within(0.01f), s.name);
+                var design = new Vector2(J.Num(screen, "width"), J.Num(screen, "height"));
+                Assert.That(J.Bool(screen, "fill"), Is.EqualTo(s.name == "DemoScreen"), s.name);
+                var expected = J.Bool(screen, "fill") ? new Vector2(2340, 1080) : design;
+                using (var layout = new LaidOut(s, new Vector2(2340, 1080)))
+                    AssertRect(layout.Root, new Rect((new Vector2(2340, 1080) - expected) * 0.5f, expected), s.name);
             }
         }
 
@@ -163,26 +165,129 @@ namespace AffinityUIExporter.Editor.Tests
         }
 
         [Test]
-        public void TextElements_FollowTheDocumentLayout()
+        public void Elements_LieWhereTheyAreInTheDesign()
         {
             foreach (var s in _screens)
-                foreach (var e in ElementsOfKind(s, "text"))
-                {
-                    var rt = (RectTransform)s.nodesById[J.Str(e, "id")].transform;
-                    var parent = rt.parent.GetComponent<AffinityNode>();
-                    Vector2 origin = Vector2.zero;
-                    if (parent != null && parent.kind == "group")
+                using (var layout = new LaidOut(s, DesignSize(s)))
+                    foreach (var e in Elements(s))
                     {
-                        var gr = J.Obj(Elements(s).First(g => J.Str(g, "id") == parent.id), "rect");
-                        origin = new Vector2(J.Num(gr, "x"), J.Num(gr, "y"));
+                        string label = $"{s.name}/{J.Str(e, "name")}";
+                        var expected = DesignRect(e);
+                        var actual = layout.RectOf(e);
+                        if (J.Str(e, "kind") != "bake")
+                        {
+                            AssertRect(actual, expected, label);
+                            continue;
+                        }
+                        // transparent borders are cut off, so a sprite can be smaller than its rect in the file
+                        Assert.That(actual.xMin, Is.GreaterThanOrEqualTo(expected.xMin - 0.01f), label);
+                        Assert.That(actual.yMin, Is.GreaterThanOrEqualTo(expected.yMin - 0.01f), label);
+                        Assert.That(actual.xMax, Is.LessThanOrEqualTo(expected.xMax + 0.01f), label);
+                        Assert.That(actual.yMax, Is.LessThanOrEqualTo(expected.yMax + 0.01f), label);
                     }
-                    var r = J.Obj(e, "rect");
-                    string label = $"{s.name}/{J.Str(e, "name")}";
-                    Assert.That(rt.anchoredPosition.x, Is.EqualTo(J.Num(r, "x") - origin.x).Within(0.01f), label);
-                    Assert.That(rt.anchoredPosition.y, Is.EqualTo(-(J.Num(r, "y") - origin.y)).Within(0.01f), label);
-                    Assert.That(rt.sizeDelta.x, Is.EqualTo(J.Num(r, "w")).Within(0.01f), label);
-                    Assert.That(rt.sizeDelta.y, Is.EqualTo(J.Num(r, "h")).Within(0.01f), label);
+        }
+
+        [TestCase(2340, 1080)] // a wide phone
+        [TestCase(1920, 1440)] // 4:3
+        public void Elements_FollowTheEdges_OnAScreenOfOtherProportions(int width, int height)
+        {
+            var s = ScreenNamed("DemoScreen");
+            var design = DesignSize(s);
+            var extra = new Vector2(width, height) - design;
+            using (var before = new LaidOut(s, design))
+            using (var after = new LaidOut(s, new Vector2(width, height)))
+            {
+                // 0 = stays at the left / top, 0.5 = in the middle, 1 = at the right / bottom
+                foreach (var (name, x, y) in new[]
+                {
+                    ("Coins", 0f, 0f), ("Coins amount", 0f, 0f), ("Menu button", 1f, 0f), ("Corner left", 0f, 1f), ("Footer + Corner right", 1f, 1f),
+                    ("Title", 0.5f, 0.5f), ("Body", 0.5f, 0.5f), ("Button", 0.5f, 0.5f), ("Button label", 0.5f, 0.5f), ("Panel shade", 0.5f, 0.5f), ("Badge", 0.5f, 0.5f),
+                })
+                {
+                    var e = ElementNamed(s, name);
+                    var expected = before.RectOf(e);
+                    expected.position += new Vector2(extra.x * x, extra.y * y);
+                    AssertRect(after.RectOf(e), expected, name);
                 }
+
+                // [stretch:x]: the margins to both sides stay
+                var line = before.RectOf(ElementNamed(s, "Bottom line"));
+                AssertRect(after.RectOf(ElementNamed(s, "Bottom line")), new Rect(line.x, line.y + extra.y, line.width + extra.x, line.height), "Bottom line");
+            }
+        }
+
+        [TestCase(2340, 1080)]
+        [TestCase(1920, 1440)]
+        public void Background_CoversTheScreen_AndKeepsItsProportions(int width, int height)
+        {
+            var s = ScreenNamed("DemoScreen");
+            using (var layout = new LaidOut(s, new Vector2(width, height)))
+            {
+                var r = layout.RectOf(ElementNamed(s, "Background"));
+                float scale = Mathf.Max(width / 1920f, height / 1080f);
+                var size = new Vector2(1920, 1080) * scale;
+                AssertRect(r, new Rect((new Vector2(width, height) - size) * 0.5f, size), "Background");
+            }
+        }
+
+        [Test]
+        public void SpriteBakedWithTheBackground_ShowsOnlyWhatLiesOnIt()
+        {
+            var s = ScreenNamed("DemoScreen");
+            var e = ElementsOfKind(s, "bake").Single(b => J.Str(b, "background") != null);
+            Assert.That(DesignRect(e).size, Is.EqualTo(DesignSize(s)), "the file has a render of the whole screen");
+            var tex = s.nodesById[J.Str(e, "id")].GetComponent<Image>().sprite.texture;
+            Assert.That(tex.width, Is.LessThan(1400), "trimmed to the panel, its shadow and the light");
+            var pixels = tex.GetPixels32();
+            Assert.That(pixels[0].a, Is.LessThan(32), "the corner shows only the background");
+            Assert.That(pixels[tex.height / 2 * tex.width + tex.width / 2].a, Is.EqualTo(255), "the panel is kept");
+        }
+
+        private Dictionary<string, object> ElementNamed(Screen s, string name) => Elements(s).Single(e => J.Str(e, "name") == name);
+        private static Vector2 DesignSize(Screen s) => new Vector2(J.Num(J.Obj(s.json, "screen"), "width"), J.Num(J.Obj(s.json, "screen"), "height"));
+
+        private static Rect DesignRect(object element)
+        {
+            var r = J.Obj(element, "rect");
+            return new Rect(J.Num(r, "x"), J.Num(r, "y"), J.Num(r, "w"), J.Num(r, "h"));
+        }
+
+        private static void AssertRect(Rect actual, Rect expected, string label)
+        {
+            const float tolerance = 0.05f;
+            Assert.That(actual.x, Is.EqualTo(expected.x).Within(tolerance), $"{label}: {actual}, expected {expected}");
+            Assert.That(actual.y, Is.EqualTo(expected.y).Within(tolerance), $"{label}: {actual}, expected {expected}");
+            Assert.That(actual.width, Is.EqualTo(expected.width).Within(tolerance), $"{label}: {actual}, expected {expected}");
+            Assert.That(actual.height, Is.EqualTo(expected.height).Within(tolerance), $"{label}: {actual}, expected {expected}");
+        }
+
+        /// <summary>An instance of a screen's prefab in a parent of the given size; rects are in the parent, Y down.</summary>
+        private sealed class LaidOut : System.IDisposable
+        {
+            private readonly RectTransform _parent;
+            private readonly Dictionary<string, RectTransform> _byId;
+            private readonly RectTransform _root;
+
+            public LaidOut(Screen s, Vector2 size)
+            {
+                _parent = (RectTransform)new GameObject("Parent", typeof(RectTransform)).transform;
+                _parent.sizeDelta = size;
+                _root = (RectTransform)((GameObject)PrefabUtility.InstantiatePrefab(s.prefab, _parent)).transform;
+                _byId = _root.GetComponentsInChildren<AffinityNode>(true).ToDictionary(n => n.id, n => (RectTransform)n.transform);
+            }
+
+            public Rect Root => RectOf(_root);
+            public Rect RectOf(object element) => RectOf(_byId[J.Str(element, "id")]);
+
+            private Rect RectOf(RectTransform t)
+            {
+                var corners = new Vector3[4];
+                t.GetWorldCorners(corners);
+                Vector2 min = _parent.InverseTransformPoint(corners[0]), max = _parent.InverseTransformPoint(corners[2]);
+                return new Rect(min.x - _parent.rect.xMin, _parent.rect.yMax - max.y, max.x - min.x, max.y - min.y);
+            }
+
+            public void Dispose() => Object.DestroyImmediate(_parent.gameObject);
         }
 
         [Test]

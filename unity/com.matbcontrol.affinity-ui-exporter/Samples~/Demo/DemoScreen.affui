@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T12:03:04.110Z",
+ "exportedAt": "2026-12-02T21:45:48.334Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -12,7 +12,8 @@
   "name": "DemoScreen",
   "width": 1920,
   "height": 1080,
-  "bakeScale": 1
+  "bakeScale": 1,
+  "fill": true
  },
  "assetsFolder": "DemoScreen_assets~",
  "preview": "_preview.png",
@@ -33,7 +34,7 @@
   {
    "ps": "Roboto-Bold",
    "family": "Roboto",
-   "live": 3,
+   "live": 4,
    "baked": 1,
    "installed": true
   },
@@ -48,7 +49,30 @@
  "root": [
   {
    "kind": "bake",
-   "id": "ufea368db37ee",
+   "id": "u4139a0e90ffa",
+   "name": "Background",
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 1920,
+    "h": 1080
+   },
+   "image": "001_Background.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Background"
+   ],
+   "scale": 1,
+   "anchor": {
+    "x": "stretch",
+    "y": "stretch",
+    "cover": true
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "ue481523d95e3",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -56,7 +80,7 @@
     "w": 1920,
     "h": 1080
    },
-   "image": "001_Background_Light_Panel_Sheen.png",
+   "image": "002_Background_Light_Panel_Sheen.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -65,11 +89,16 @@
     "/Panel",
     "/Sheen"
    ],
-   "scale": 1
+   "background": "001_Background.png",
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
   },
   {
    "kind": "bake",
-   "id": "u1a1faa65c512",
+   "id": "u2943e776c519",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -77,17 +106,21 @@
     "w": 1040,
     "h": 200
    },
-   "image": "002_Panel_shade.png",
+   "image": "003_Panel_shade.png",
    "blend": "Multiply",
    "opacity": 1,
    "sources": [
     "/Panel shade"
    ],
-   "scale": 1
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
   },
   {
    "kind": "text",
-   "id": "u83bfe6b97c50",
+   "id": "u65728f12089d",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -135,11 +168,15 @@
      "offset": 6,
      "colour": "#000000ff"
     }
-   ]
+   ],
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
   },
   {
    "kind": "bake",
-   "id": "ua7ec2cb05f04",
+   "id": "uace1ed8228c7",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -147,17 +184,21 @@
     "w": 276,
     "h": 146
    },
-   "image": "003_Title_spark.png",
+   "image": "004_Title_spark.png",
    "blend": "Add",
    "opacity": 1,
    "sources": [
     "/Title spark"
    ],
-   "scale": 1
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
   },
   {
    "kind": "bake",
-   "id": "u07f85ffef8d8",
+   "id": "ue4c28cc154fb",
    "name": "Subtitle",
    "rect": {
     "x": 768,
@@ -165,17 +206,21 @@
     "w": 385,
     "h": 40
    },
-   "image": "004_Subtitle.png",
+   "image": "005_Subtitle.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
     "/Subtitle"
    ],
-   "scale": 1
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
   },
   {
    "kind": "text",
-   "id": "u7a1ed50a590f",
+   "id": "u8ae240750e13",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -236,17 +281,21 @@
    },
    "opacity": 1,
    "blend": "Normal",
-   "effects": []
+   "effects": [],
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
   },
   {
    "kind": "group",
-   "id": "ua137950448de",
+   "id": "u33faa96efc2c",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u1f30ebed807b",
+     "id": "u450989155770",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -254,7 +303,7 @@
       "w": 380,
       "h": 116
      },
-     "image": "005_Button_background.png",
+     "image": "006_Button_background.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -264,7 +313,7 @@
     },
     {
      "kind": "text",
-     "id": "u5926298c284d",
+     "id": "u0a32263065dc",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -318,26 +367,214 @@
     "y": 784,
     "w": 380,
     "h": 116
+   },
+   "anchor": {
+    "x": "center",
+    "y": "middle"
    }
   },
   {
    "kind": "bake",
-   "id": "u3636848e756c",
-   "name": "Badge + Footer",
+   "id": "u7ccac826cb84",
+   "name": "Badge",
    "rect": {
     "x": 1316,
     "y": 226,
-    "w": 484,
-    "h": 789
+    "w": 218,
+    "h": 218
    },
-   "image": "006_Badge_Footer.png",
+   "image": "007_Badge.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
-    "/Badge",
-    "/Footer [bake]"
+    "/Badge"
    ],
-   "scale": 1
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "u86b1d4638209",
+   "name": "Footer + Corner right",
+   "rect": {
+    "x": 1671,
+    "y": 970,
+    "w": 289,
+    "h": 150
+   },
+   "image": "008_Footer_Corner_right.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Footer [bake]",
+    "/Corner right"
+   ],
+   "scale": 1,
+   "anchor": {
+    "x": "right",
+    "y": "bottom"
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "u33d7326efcee",
+   "name": "Corner left",
+   "rect": {
+    "x": -40,
+    "y": 970,
+    "w": 150,
+    "h": 150
+   },
+   "image": "009_Corner_left.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Corner left"
+   ],
+   "scale": 1,
+   "anchor": {
+    "x": "left",
+    "y": "bottom"
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "u59744b2cef56",
+   "name": "Bottom line",
+   "rect": {
+    "x": 160,
+    "y": 1040,
+    "w": 1600,
+    "h": 4
+   },
+   "image": "010_Bottom_line.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Bottom line [stretch:x]"
+   ],
+   "scale": 1,
+   "anchor": {
+    "x": "stretch",
+    "y": "bottom"
+   }
+  },
+  {
+   "kind": "group",
+   "id": "uc92d38fe5fdc",
+   "name": "HUD",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "group",
+     "id": "ubf53fa5378eb",
+     "name": "Coins",
+     "opacity": 1,
+     "children": [
+      {
+       "kind": "bake",
+       "id": "u31388fedf59e",
+       "name": "Coins background + Coin",
+       "rect": {
+        "x": 40,
+        "y": 36,
+        "w": 240,
+        "h": 64
+       },
+       "image": "011_Coins_background_Coin.png",
+       "blend": "Normal",
+       "opacity": 1,
+       "sources": [
+        "/HUD/Coins/Coins background",
+        "/HUD/Coins/Coin"
+       ],
+       "scale": 1
+      },
+      {
+       "kind": "text",
+       "id": "u9773f330fd12",
+       "name": "Coins amount",
+       "rect": {
+        "x": 114.7724609375,
+        "y": 55.49609375,
+        "w": 82.1279296875,
+        "h": 24.8359375
+       },
+       "textKind": "art",
+       "text": "1 250",
+       "runs": [
+        {
+         "text": "1 250",
+         "font": {
+          "ps": "Roboto-Bold",
+          "family": "Roboto",
+          "weight": 700,
+          "italic": false
+         },
+         "size": 34,
+         "tracking": 0,
+         "colour": "#fff4d6ff"
+        }
+       ],
+       "align": "Left",
+       "leading": {
+        "type": "RelativeToIdeal",
+        "relative": 1,
+        "absolute": 0,
+        "modern": true
+       },
+       "paragraphSpacing": {
+        "before": 0,
+        "after": 0
+       },
+       "opacity": 1,
+       "blend": "Normal",
+       "effects": []
+      }
+     ],
+     "rect": {
+      "x": 40,
+      "y": 36,
+      "w": 240,
+      "h": 64
+     }
+    },
+    {
+     "kind": "bake",
+     "id": "u92454df04511",
+     "name": "Menu button",
+     "rect": {
+      "x": 1816,
+      "y": 36,
+      "w": 64,
+      "h": 64
+     },
+     "image": "012_Menu_button.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/HUD/Menu button"
+     ],
+     "scale": 1,
+     "anchor": {
+      "x": "right",
+      "y": "top"
+     }
+    }
+   ],
+   "rect": {
+    "x": 40,
+    "y": 36,
+    "w": 1840,
+    "h": 64
+   },
+   "anchor": {
+    "x": "stretch",
+    "y": "top"
+   }
   }
  ],
  "report": [
@@ -345,6 +582,11 @@
    "level": "info",
    "layer": "/Sheen",
    "message": "blend Overlay baked together with the decoration below it (3 run(s))"
+  },
+  {
+   "level": "info",
+   "layer": "/Panel",
+   "message": "baked together with the background because of a blend mode like Overlay, so it stays in the middle on screens of other proportions"
   },
   {
    "level": "info",

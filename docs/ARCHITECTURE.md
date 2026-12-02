@@ -32,7 +32,8 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
      blend. Otherwise the group is baked whole.
    - **Mock-up**: `[mock]`, or a raster at the bottom covering at least 90% of the screen. Exported to `_assets~` as a
      reference only.
-   - Everything else is **decoration**: consecutive decoration layers are merged into one **bake run**.
+   - Everything else is **decoration**: consecutive decoration layers are merged into one **bake run** (per anchor, see
+     below).
 3. **Blend modes**: Normal, Add, Screen and Multiply runs are kept separate and blended by the Unity shader.
    Backdrop-dependent modes (Overlay, Soft Light, ...) need their backdrop, which Unity cannot read, so they are
    baked together with the decoration below them: the chain of consecutive decoration runs right below the layer is
@@ -50,7 +51,34 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    reported as errors.
 7. **Write** `<Doc>.affui` and `_preview.png` (the whole spread, for visual comparison).
 
-Text sizes: art text glyph height × the scale of its base-to-spread transform; frame text uses the local-to-spread
+### Anchors
+
+The SDK has no getter for layer constraints, so anchors are inferred from the visible boxes of the elements. The rules are
+pure functions in the exporter (the block between `<anchors>` and `</anchors>`), tested by `tools/test-anchors.mjs`. They
+apply to the top level of a full screen and, recursively, to groups that change their size. Per axis:
+
+1. An element that reaches both edges (within 1%) **stretches**. Backgrounds (both axes) are marked `cover`.
+2. The others are clustered: elements that overlap or are closer than 2.5% of the shorter side share one anchor. Elements
+   that stretch on an axis tie nothing together on it. Sprites with Add / Screen / Multiply blend do not tie either; they
+   follow the element they overlap most.
+3. A cluster within 10% of one edge, and more than twice as far from the other, belongs to that **edge**. At an edge, the
+   other axis follows the nearest third of the screen; away from all edges both axes are **centred**. Clusters larger than
+   80% of an axis are centred on it.
+4. A container group covering at least 80% of an axis stretches on it when there is a gap of at least 15% between its
+   layers (a HUD). It is clustered by its layers, not by its empty bounding box.
+5. Tags win, and also move the untagged members of the cluster.
+
+Decoration runs are split by the same rules: one sprite per anchor, as long as overlapping layers keep their order. A layer
+with a backdrop-dependent blend stays in one sprite with everything it overlaps below it. When that includes the background,
+the sprite is centred, what lies on it is centred too, and the background is exported once more on its own below it
+(`background` in the format), provided the sprite is opaque.
+
+Artboards with at least 80% of the area of the document's largest artboard are full screens (`screen.fill`). On smaller ones
+only tags anchor elements.
+
+### Text sizes
+
+Art text: glyph height × the scale of its base-to-spread transform; frame text uses the local-to-spread
 transform (the node transform of a frame only resizes the frame).
 
 ## `.affui` format, version 1
@@ -65,7 +93,8 @@ spread), Y down. Element ids are unique across all screens of a document. Colour
   "generator": "Unity UI Exporter for Affinity 0.1.0",
   "exportedAt": "2026-12-01T22:40:00.000Z",
   "source": { "title": "Screens", "path": "C:/.../Screens.af", "artboard": "Main menu" },   // artboard: null without artboards
-  "screen": { "name": "Main_menu", "width": 3840, "height": 2160, "bakeScale": 1 },
+  "screen": { "name": "Main_menu", "width": 3840, "height": 2160, "bakeScale": 1,
+              "fill": true },                // the screen follows the size of its parent; false: fixed size, centred
   "assetsFolder": "Screen_assets~",
   "preview": "_preview.png",                 // or null
   "mocks": [ { "name": "...", "rect": Rect, "image": "_mock_01_x.png", "scale": 1 } ],
@@ -77,6 +106,14 @@ spread), Y down. Element ids are unique across all screens of a document. Colour
 
 `Rect` is `{ "x", "y", "w", "h" }`.
 
+Every element can have an `anchor`: how it follows its parent when the parent has another size than in the design. Without
+it the element keeps its distance to the parent's top-left corner.
+
+```jsonc
+"anchor": { "x": "left|center|right|stretch", "y": "top|middle|bottom|stretch",
+            "cover": true }                  // optional: scale uniformly around the parent's centre to cover it
+```
+
 **Elements** (`kind` decides the shape):
 
 ```jsonc
@@ -85,7 +122,9 @@ spread), Y down. Element ids are unique across all screens of a document. Colour
 
 // sprite rendered by Affinity
 { "kind": "bake", "id": "...", "name": "...", "rect": Rect, "image": "003_frame.png", "scale": 1,
-  "blend": "Normal|Add|Screen|Multiply", "opacity": 1, "sources": [ "/layer/paths" ] }
+  "blend": "Normal|Add|Screen|Multiply", "opacity": 1, "sources": [ "/layer/paths" ],
+  "background": "001_background.png" }       // optional: the image repeats this background sprite, which lies below it;
+                                             // same size, so readers can cut out the pixels that show nothing else
 
 // live text
 { "kind": "text", "id": "...", "name": "...", "rect": Rect,
@@ -115,12 +154,17 @@ names and hierarchy path, which Unity recomputes on every import (explicit ident
 ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
 prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
 ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
-`CanvasGroup`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+`CanvasGroup`, `AffinityCover`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
 
 Template contents:
 
-- Root `RectTransform` of screen size; children anchored and pivoted top-left:
-  `anchoredPosition = (x − parent.x, −(y − parent.y))`. Everything is on the `UI` layer.
+- Root `RectTransform`: stretched to its parent (`fill`) or of screen size in the middle. Children are anchored as the file
+  says, with offsets that put them exactly at `rect` while the parent has its design size; the pivot follows the anchor.
+  Everything is on the `UI` layer.
+- `cover` → an `AffinityCover` component, which scales the element like CSS `background-size: cover` when the parent's
+  proportions change. `AspectRatioFitter` is not used because it would move backgrounds that bleed over the screen's edges.
+- `background` → pixels that differ by less than 8/255 from the background sprite and are connected to the image border
+  fade out, so the background below can be scaled without a visible border around the sprite, and the sprite is trimmed.
 - **bake** → `Image` with a sprite (sub-asset). Fully transparent borders are trimmed and the rect adjusted. Every
   image uses a material with the "Affinity UI Exporter/Blend" shader, with blend factors per mode (Normal
   `One, OneMinusSrcAlpha`; Add `One, One`; Screen `One, OneMinusSrcColor`; Multiply `DstColor, OneMinusSrcAlpha`;

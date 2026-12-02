@@ -4,6 +4,7 @@ Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity
 
 - **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow and outline.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
+- **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
 - **Hierarchy and positions** follow the document. Every element carries a stable id (`AffinityNode.id`) that survives re-exports.
 - **Linear projects in URP** blend UI like Affinity does (in sRGB) with the included renderer feature.
 
@@ -37,6 +38,7 @@ Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `unity/harness/` | batchmode test harness: imports a bundle and renders the prefab to PNG |
 | `tools/affinity-mcp.mjs` | client for Affinity's MCP server, runs Affinity scripts from a terminal |
 | `tools/png-*.mjs` | PNG inspection and render comparison |
+| `tools/test-anchors.mjs` | tests of the exporter's anchor rules |
 
 ## Exporting from Affinity
 
@@ -86,7 +88,7 @@ draws a substitute, and the preview and any baked text use the wrong font. The e
 
 Options (the dialog, `--set key=value`, or `CONFIG` at the top of the script): `outputFolder`, `exportName` (folder
 name, and the screen name of a document without artboards), `artboards` (names of the artboards to export; all by
-default), `bakeScale`, `writeIds`, `exportPreview`, `documentTitle`, `dialog`.
+default), `bakeScale`, `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not.
@@ -98,12 +100,34 @@ document background must be transparent (document setup); the exporter reports i
 | `[mock]` | not exported (mock-up, reference) |
 | `[bake]` | baked even if it is text |
 | `[live]` | text stays live even if TextMeshPro cannot reproduce its effects |
+| `[anchor:top-left]`, `[anchor:right]`, `[anchor:bottom]`, `[anchor:center]`, ... | anchored to this corner, edge or the middle of its parent |
+| `[stretch]`, `[stretch:x]`, `[stretch:y]` | keeps its margins to both sides and changes its size with the parent |
 
 Automatic rules:
 - full-screen rasters at the bottom of the screen are treated as mock-up backgrounds;
 - text with effects TextMeshPro cannot reproduce (gradient overlay, inner shadow, inner glow, a non-normal blend mode)
   is baked;
 - groups with masks, adjustments or effects are baked whole; the report says when they contained text.
+
+### Screens of other sizes and proportions
+
+Affinity does not let scripts read layer constraints, so the exporter infers anchors from the layout:
+
+- an element close to an edge or a corner stays there; everything else belongs to the composition in the middle;
+- elements that overlap or stand next to each other move together: a badge stays on its panel, a row of cards keeps its
+  spacing; lights and shadows (Add, Screen, Multiply) follow what they lie on;
+- backgrounds keep their proportions and cover the screen; bars as wide or high as the screen stretch;
+- a group that is spread over the screen with a gap inside (a HUD) stretches, and its content is anchored within it;
+- artboards of the largest size in the document are full screens and stretch to their parent in Unity. Smaller artboards
+  are popups and widgets that keep their size (add `[stretch]` to the artboard's name to change that).
+
+Decoration that belongs to different places becomes separate sprites. When the result is not what you want, tag the layer
+or its group: a tag on an element also applies to its untagged neighbours. Tags work at the top level of a screen and inside
+groups that stretch; other groups move as one piece. The option `autoAnchors` (**Anchor elements by their position**)
+turns the inference off; then only tagged elements are anchored, the rest to the top-left corner.
+
+A layer with an Overlay-like blend mode has to be baked together with what is below it. If that includes the screen's
+background, the sprite stays in the middle and the background alone is exported a second time to cover the rest.
 
 ## Importing into Unity
 
@@ -115,7 +139,9 @@ Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included
 2. Import TextMesh Pro's essential resources if the project has not done it yet.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the export folder. It is copied to
    `Assets/AffinityUI/<Document>/`; each `<Screen>.affui` gets a `<Screen>.prefab` next to it.
-4. Put the prefab under a Canvas with a `CanvasScaler` (Scale With Screen Size, reference resolution = document size).
+4. Put the prefab under a Canvas with a `CanvasScaler` (Scale With Screen Size, reference resolution = document size,
+   Screen Match Mode **Expand** so that nothing is cut off on other proportions). Full screens stretch to their parent, so a
+   safe-area panel between the canvas and the prefab works as usual.
 5. Fonts: add the TTF/OTF files to the project, select them and choose
    **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. This creates a dynamic SDF font asset named
    after the font's PostScript name, registers it in the Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), links the
@@ -129,7 +155,7 @@ Every import of a `.affui` updates `<Screen>.prefab` in place, matching objects 
 exporter keeps in each Affinity layer):
 
 - **Updated from the design:** object names, order and parents, `RectTransform` layout, and the `Image`,
-  `TextMeshProUGUI` and `CanvasGroup` components. New layers are added; removed layers are deleted with everything
+  `TextMeshProUGUI`, `CanvasGroup` and `AffinityCover` components. New layers are added; removed layers are deleted with everything
   under them.
 - **Kept:** everything in Prefab Variants (property overrides, added components and children, active state), and
   components or children added to the base prefab itself.
@@ -164,7 +190,7 @@ projects the feature does nothing.
 ## Limitations
 
 - Only the current spread is exported (multi-page documents: one spread per export).
-- Everything is anchored to the top-left corner of its parent; no stretching, no 9-slice yet.
+- No 9-slice yet: a stretched panel with rounded corners or a frame is distorted on other proportions.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
 - Rotated or skewed text is exported unrotated.
 - TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
@@ -175,8 +201,7 @@ projects the feature does nothing.
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
 - Tested on Windows only.
 
-Planned: a settings dialog in Affinity, anchors and 9-slice, symbols as nested prefabs, texture atlases,
-live vector shapes, macOS.
+Planned: 9-slice, texture compression and atlases, symbols as nested prefabs, live vector shapes, macOS.
 
 ## Tests
 
@@ -190,10 +215,16 @@ run them, add the package to `testables` in the project's `Packages/manifest.jso
 then use **Window → General → Test Runner → EditMode**, or from a terminal:
 
 ```powershell
-& "<Unity>EditorUnity.exe" -batchmode -projectPath <project> -runTests -testPlatform EditMode -testResults results.xml
+& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <project> -runTests -testPlatform EditMode -testResults results.xml
 ```
 
 The project needs TextMesh Pro's essential resources (for the fallback font).
+
+The exporter's anchor rules have tests of their own that need neither Affinity nor Unity:
+
+```powershell
+node tools/test-anchors.mjs
+```
 
 ## Testing in batchmode (visual comparison)
 
@@ -202,7 +233,7 @@ The project needs TextMesh Pro's essential resources (for the fallback font).
 ```
 
 ```powershell
-& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Run -affuiBundle <bundle-folder> -affuiOut <out-dir> -affuiFonts Assets/Fonts [-affuiLinear] [-affuiUrp off|gamma] -logFile run.log
+& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Run -affuiBundle <bundle-folder> -affuiOut <out-dir> -affuiFonts Assets/Fonts [-affuiLinear] [-affuiUrp off|gamma] [-affuiSizes 2340x1080,1440x1080] -logFile run.log
 ```
 
 ```powershell

@@ -16,11 +16,11 @@ namespace AffinityUIExporter.Editor
     /// Imports a .affui bundle (written by affinity/exporter/export-to-unity.js): baked sprites (read from the sibling
     /// "&lt;name&gt;_assets~" folder), materials and a generated uGUI hierarchy ("template") become sub-assets, and
     /// <see cref="AffuiPrefabSync"/> then creates or updates "&lt;name&gt;.prefab" next to the file from that template.
-    /// Layout is in Affinity document pixels (Y down); the prefab root has the screen size, and every element is
-    /// anchored to the top-left corner of its parent. Use a CanvasScaler whose reference resolution equals the
-    /// Affinity document size.
+    /// Layout is in Affinity document pixels (Y down). Full screens stretch to their parent, popups keep their size;
+    /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
+    /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(9, "affui")]
+    [ScriptedImporter(11, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -73,27 +73,38 @@ namespace AffinityUIExporter.Editor
 
             var root = new GameObject(J.Str(screen, "name", Path.GetFileNameWithoutExtension(ctx.assetPath)), typeof(RectTransform)) { layer = UILayer };
             var rootRt = (RectTransform)root.transform;
-            rootRt.anchorMin = rootRt.anchorMax = rootRt.pivot = new Vector2(0.5f, 0.5f);
-            rootRt.sizeDelta = new Vector2(width, height);
+            rootRt.pivot = new Vector2(0.5f, 0.5f);
+            if (J.Bool(screen, "fill"))
+            {
+                rootRt.anchorMin = Vector2.zero;
+                rootRt.anchorMax = Vector2.one;
+                rootRt.sizeDelta = Vector2.zero;
+            }
+            else
+            {
+                rootRt.anchorMin = rootRt.anchorMax = new Vector2(0.5f, 0.5f);
+                rootRt.sizeDelta = new Vector2(width, height);
+            }
+            var screenRect = new Rect(0, 0, width, height);
 
             if (includeMockReference)
             {
                 var mocks = J.Arr(data, "mocks");
                 if (mocks != null && mocks.Count > 0)
                 {
-                    var mockRoot = CreateRect("_Mockup (editor only)", rootRt, new Rect(0, 0, width, height), Vector2.zero);
+                    var mockRoot = CreateRect("_Mockup (editor only)", rootRt, screenRect, screenRect, Anchor.Middle);
                     mockRoot.gameObject.tag = "EditorOnly";
                     mockRoot.gameObject.SetActive(false);
                     AddNode(mockRoot.gameObject, MockupId, "mockup");
                     for (int i = 0; i < mocks.Count; i++)
                     {
-                        var image = CreateImage(mocks[i], mockRoot, Vector2.zero, "mock", trim: false);
+                        var image = CreateImage(mocks[i], mockRoot, screenRect, "mock", trim: false);
                         if (image != null) AddNode(image.gameObject, MockupId + "/" + i, "mock");
                     }
                 }
             }
 
-            BuildChildren(J.Arr(data, "root"), rootRt, Vector2.zero);
+            BuildChildren(J.Arr(data, "root"), rootRt, screenRect);
 
             var report = J.Arr(data, "report");
             if (report != null)
@@ -130,7 +141,8 @@ namespace AffinityUIExporter.Editor
 
         // ------------------------------------------------------------------ hierarchy
 
-        private void BuildChildren(List<object> entries, RectTransform parent, Vector2 parentOrigin)
+        // parentRect: the parent's rect on the screen in the design
+        private void BuildChildren(List<object> entries, RectTransform parent, Rect parentRect)
         {
             if (entries == null) return;
             var siblingNames = new Dictionary<string, int>();
@@ -140,9 +152,9 @@ namespace AffinityUIExporter.Editor
                 RectTransform rt;
                 switch (kind)
                 {
-                    case "group": rt = CreateGroup(e, parent, parentOrigin); break;
-                    case "bake": rt = CreateImage(e, parent, parentOrigin, "bake", trimTransparentBorders); break;
-                    case "text": rt = CreateText(e, parent, parentOrigin); break;
+                    case "group": rt = CreateGroup(e, parent, parentRect); break;
+                    case "bake": rt = CreateImage(e, parent, parentRect, "bake", trimTransparentBorders); break;
+                    case "text": rt = CreateText(e, parent, parentRect); break;
                     default: _ctx.LogImportWarning($"Unknown element kind '{kind}'"); continue;
                 }
                 if (rt == null) continue;
@@ -161,15 +173,50 @@ namespace AffinityUIExporter.Editor
             }
         }
 
-        private static RectTransform CreateRect(string name, RectTransform parent, Rect r, Vector2 parentOrigin)
+        private struct Anchor
+        {
+            public Vector2 min, max, pivot;
+            public bool cover;
+
+            public static readonly Anchor Middle = new Anchor { min = new Vector2(0.5f, 0.5f), max = new Vector2(0.5f, 0.5f), pivot = new Vector2(0.5f, 0.5f) };
+
+            public static Anchor Read(object e)
+            {
+                var a = J.Obj(e, "anchor");
+                var result = new Anchor { cover = J.Bool(a, "cover") };
+                switch (J.Str(a, "x", "left"))
+                {
+                    case "center": result.min.x = result.max.x = result.pivot.x = 0.5f; break;
+                    case "right": result.min.x = result.max.x = result.pivot.x = 1f; break;
+                    case "stretch": result.max.x = 1f; result.pivot.x = 0.5f; break;
+                }
+                switch (J.Str(a, "y", "top"))
+                {
+                    case "middle": result.min.y = result.max.y = result.pivot.y = 0.5f; break;
+                    case "bottom": break;
+                    case "stretch": result.max.y = 1f; result.pivot.y = 0.5f; break;
+                    default: result.min.y = result.max.y = result.pivot.y = 1f; break;
+                }
+                return result;
+            }
+        }
+
+        // r and parentRect are in document pixels with Y down; the element lies exactly at r while the parent has its
+        // design size, whatever the anchor
+        private static RectTransform CreateRect(string name, RectTransform parent, Rect r, Rect parentRect, Anchor anchor)
         {
             var go = new GameObject(name, typeof(RectTransform)) { layer = UILayer };
             var rt = (RectTransform)go.transform;
             rt.SetParent(parent, false);
-            rt.anchorMin = rt.anchorMax = new Vector2(0, 1);
-            rt.pivot = new Vector2(0, 1);
-            rt.anchoredPosition = new Vector2(r.x - parentOrigin.x, -(r.y - parentOrigin.y));
-            rt.sizeDelta = new Vector2(r.width, r.height);
+            rt.anchorMin = anchor.min;
+            rt.anchorMax = anchor.max;
+            rt.pivot = anchor.pivot;
+            // corners from the parent's bottom-left corner, Y up, minus the anchor points
+            var min = new Vector2(r.xMin - parentRect.xMin, parentRect.yMax - r.yMax) - Vector2.Scale(anchor.min, parentRect.size);
+            var max = new Vector2(r.xMax - parentRect.xMin, parentRect.yMax - r.yMin) - Vector2.Scale(anchor.max, parentRect.size);
+            rt.sizeDelta = max - min;
+            rt.anchoredPosition = min + Vector2.Scale(anchor.pivot, max - min);
+            if (anchor.cover) go.AddComponent<AffinityCover>().SetDesign(parentRect.size, new Rect(r.position - parentRect.position, r.size));
             return rt;
         }
 
@@ -179,19 +226,19 @@ namespace AffinityUIExporter.Editor
             return r == null ? new Rect() : new Rect(J.Num(r, "x"), J.Num(r, "y"), J.Num(r, "w"), J.Num(r, "h"));
         }
 
-        private RectTransform CreateGroup(object e, RectTransform parent, Vector2 parentOrigin)
+        private RectTransform CreateGroup(object e, RectTransform parent, Rect parentRect)
         {
             var r = ReadRect(e);
-            var rt = CreateRect(J.Str(e, "name", "Group"), parent, r, parentOrigin);
+            var rt = CreateRect(J.Str(e, "name", "Group"), parent, r, parentRect, Anchor.Read(e));
             float opacity = J.Num(e, "opacity", 1f);
             if (opacity < 0.999f) rt.gameObject.AddComponent<CanvasGroup>().alpha = opacity;
-            BuildChildren(J.Arr(e, "children"), rt, r.position);
+            BuildChildren(J.Arr(e, "children"), rt, r);
             return rt;
         }
 
         // ------------------------------------------------------------------ baked images
 
-        private RectTransform CreateImage(object e, RectTransform parent, Vector2 parentOrigin, string kind, bool trim)
+        private RectTransform CreateImage(object e, RectTransform parent, Rect parentRect, string kind, bool trim)
         {
             string file = J.Str(e, "image");
             string path = Path.Combine(_assetsDir, file ?? "");
@@ -205,6 +252,8 @@ namespace AffinityUIExporter.Editor
             tex.LoadImage(File.ReadAllBytes(path), false);
             var rect = ReadRect(e);
             float scale = J.Num(e, "scale", _bakeScale);
+            string background = J.Str(e, "background");
+            if (!string.IsNullOrEmpty(background)) CutBackground(tex, Path.Combine(_assetsDir, background));
 
             if (trim && TryTrim(tex, out var cropped, out RectInt crop))
             {
@@ -223,7 +272,7 @@ namespace AffinityUIExporter.Editor
             _ctx.AddObjectToAsset(Unique($"{kind}-tex-{id}"), tex);
             _ctx.AddObjectToAsset(Unique($"{kind}-sprite-{id}"), sprite);
 
-            var rt = CreateRect(J.Str(e, "name", tex.name), parent, rect, parentOrigin);
+            var rt = CreateRect(J.Str(e, "name", tex.name), parent, rect, parentRect, Anchor.Read(e));
             var image = rt.gameObject.AddComponent<Image>();
             image.sprite = sprite;
             image.raycastTarget = false;
@@ -231,6 +280,50 @@ namespace AffinityUIExporter.Editor
             var material = BlendMaterial(J.Str(e, "blend", "Normal"));
             if (material != null) image.material = material;
             return rt;
+        }
+
+        /// <summary>A sprite that had to be baked together with the screen's background (below an Overlay-like layer) lies
+        /// on a sprite with that background alone. Where it shows nothing but the background it becomes transparent: the
+        /// background can then cover a screen of other proportions without a visible border around this sprite, and the
+        /// texture can be trimmed. Only areas connected to the image border are cut, so colours inside that happen to
+        /// match the background stay. Soft transitions (glows, shadows) fade out; the result differs from the original
+        /// by at most a quarter of <c>Fade</c>.</summary>
+        private void CutBackground(Texture2D tex, string backgroundPath)
+        {
+            const int Fade = 8; // difference from the background, in 1/255, at which a pixel is fully kept
+            if (!File.Exists(backgroundPath)) return;
+            var bg = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            bg.LoadImage(File.ReadAllBytes(backgroundPath), false);
+            if (bg.width == tex.width && bg.height == tex.height)
+            {
+                Color32[] a = tex.GetPixels32(), b = bg.GetPixels32();
+                int w = tex.width, h = tex.height;
+                var seen = new bool[a.Length];
+                var queue = new Stack<int>();
+                void Visit(int i)
+                {
+                    if (seen[i]) return;
+                    seen[i] = true;
+                    int d = Mathf.Max(Mathf.Abs(a[i].r - b[i].r), Mathf.Abs(a[i].g - b[i].g), Mathf.Abs(a[i].b - b[i].b));
+                    if (d >= Fade || b[i].a < 255) return;
+                    a[i].a = (byte)(255 * d / Fade);
+                    queue.Push(i);
+                }
+                for (int x = 0; x < w; x++) { Visit(x); Visit((h - 1) * w + x); }
+                for (int y = 0; y < h; y++) { Visit(y * w); Visit(y * w + w - 1); }
+                while (queue.Count > 0)
+                {
+                    int i = queue.Pop(), x = i % w;
+                    if (x > 0) Visit(i - 1);
+                    if (x < w - 1) Visit(i + 1);
+                    if (i >= w) Visit(i - w);
+                    if (i < a.Length - w) Visit(i + w);
+                }
+                if (tex.format != TextureFormat.RGBA32) tex.Reinitialize(w, h, TextureFormat.RGBA32, false); // an opaque PNG loads as RGB24
+                tex.SetPixels32(a);
+                tex.Apply(false, false);
+            }
+            DestroyImmediate(bg);
         }
 
         private struct RectInt
@@ -310,7 +403,7 @@ namespace AffinityUIExporter.Editor
 
         // ------------------------------------------------------------------ text
 
-        private RectTransform CreateText(object e, RectTransform parent, Vector2 parentOrigin)
+        private RectTransform CreateText(object e, RectTransform parent, Rect parentRect)
         {
             var runs = J.Arr(e, "runs") ?? new List<object>();
             var first = runs.FirstOrDefault();
@@ -320,7 +413,7 @@ namespace AffinityUIExporter.Editor
 
             var rect = ReadRect(e);
             bool isFrame = J.Str(e, "textKind") == "frame";
-            var rt = CreateRect(J.Str(e, "name", "Text"), parent, rect, parentOrigin);
+            var rt = CreateRect(J.Str(e, "name", "Text"), parent, rect, parentRect, Anchor.Read(e));
             var tmp = rt.gameObject.AddComponent<TextMeshProUGUI>();
             if (font != null) tmp.font = font;
 
