@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T21:45:48.334Z",
+ "exportedAt": "2026-12-02T22:09:10.058Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -49,7 +49,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "u4139a0e90ffa",
+   "id": "u46c962fd5575",
    "name": "Background",
    "rect": {
     "x": 0,
@@ -72,7 +72,7 @@
   },
   {
    "kind": "bake",
-   "id": "ue481523d95e3",
+   "id": "u47ffb5caf5c9",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -98,7 +98,7 @@
   },
   {
    "kind": "bake",
-   "id": "u2943e776c519",
+   "id": "u7e273b98807b",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -120,7 +120,7 @@
   },
   {
    "kind": "text",
-   "id": "u65728f12089d",
+   "id": "udf21f242658a",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -176,7 +176,7 @@
   },
   {
    "kind": "bake",
-   "id": "uace1ed8228c7",
+   "id": "u2f90472acf11",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -198,7 +198,7 @@
   },
   {
    "kind": "bake",
-   "id": "ue4c28cc154fb",
+   "id": "u9e968afcc173",
    "name": "Subtitle",
    "rect": {
     "x": 768,
@@ -220,7 +220,7 @@
   },
   {
    "kind": "text",
-   "id": "u8ae240750e13",
+   "id": "u2cdf4ee6b4e5",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -289,13 +289,13 @@
   },
   {
    "kind": "group",
-   "id": "u33faa96efc2c",
+   "id": "u1788231f2424",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u450989155770",
+     "id": "ueb7d97b1b37e",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -313,7 +313,7 @@
     },
     {
      "kind": "text",
-     "id": "u0a32263065dc",
+     "id": "u810aa3b2a4cc",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -363,10 +363,10 @@
     }
    ],
    "rect": {
-    "x": 770,
-    "y": 784,
-    "w": 380,
-    "h": 116
+    "x": 780,
+    "y": 790,
+    "w": 360,
+    "h": 96
    },
    "anchor": {
     "x": "center",
@@ -375,7 +375,7 @@
   },
   {
    "kind": "bake",
-   "id": "u7ccac826cb84",
+   "id": "ua8bf851adaf3",
    "name": "Badge",
    "rect": {
     "x": 1316,
@@ -397,7 +397,7 @@
   },
   {
    "kind": "bake",
-   "id": "u86b1d4638209",
+   "id": "u9ed24bd940a7",
    "name": "Footer + Corner right",
    "rect": {
     "x": 1671,
@@ -420,7 +420,7 @@
   },
   {
    "kind": "bake",
-   "id": "u33d7326efcee",
+   "id": "ucddc2e276227",
    "name": "Corner left",
    "rect": {
     "x": -40,
@@ -442,19 +442,19 @@
   },
   {
    "kind": "bake",
-   "id": "u59744b2cef56",
-   "name": "Bottom line",
+   "id": "u1183337c733e",
+   "name": "Bottom bar",
    "rect": {
-    "x": 160,
-    "y": 1040,
-    "w": 1600,
-    "h": 4
+    "x": 154,
+    "y": 1022,
+    "w": 1612,
+    "h": 48
    },
-   "image": "010_Bottom_line.png",
+   "image": "010_Bottom_bar.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
-    "/Bottom line [stretch:x]"
+    "/Bottom bar [stretch:x]"
    ],
    "scale": 1,
    "anchor": {
@@ -464,19 +464,19 @@
   },
   {
    "kind": "group",
-   "id": "uc92d38fe5fdc",
+   "id": "u6954d2173d1a",
    "name": "HUD",
    "opacity": 1,
    "children": [
     {
      "kind": "group",
-     "id": "ubf53fa5378eb",
+     "id": "uef867977c15b",
      "name": "Coins",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "u31388fedf59e",
+       "id": "u8d064347e947",
        "name": "Coins background + Coin",
        "rect": {
         "x": 40,
@@ -495,7 +495,7 @@
       },
       {
        "kind": "text",
-       "id": "u9773f330fd12",
+       "id": "u4306584e9618",
        "name": "Coins amount",
        "rect": {
         "x": 114.7724609375,
@@ -544,7 +544,7 @@
     },
     {
      "kind": "bake",
-     "id": "u92454df04511",
+     "id": "uc3b1722d6520",
      "name": "Menu button",
      "rect": {
       "x": 1816,

@@ -33,7 +33,7 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    - **Mock-up**: `[mock]`, or a raster at the bottom covering at least 90% of the screen. Exported to `_assets~` as a
      reference only.
    - Everything else is **decoration**: consecutive decoration layers are merged into one **bake run** (per anchor, see
-     below).
+     below). A layer with a `[9slice]` tag is a run of its own.
 3. **Blend modes**: Normal, Add, Screen and Multiply runs are kept separate and blended by the Unity shader.
    Backdrop-dependent modes (Overlay, Soft Light, ...) need their backdrop, which Unity cannot read, so they are
    baked together with the decoration below them: the chain of consecutive decoration runs right below the layer is
@@ -53,7 +53,8 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
 
 ### Anchors
 
-The SDK has no getter for layer constraints, so anchors are inferred from the visible boxes of the elements. The rules are
+The SDK has no getter for layer constraints, so anchors are inferred from the boxes of the elements, without their shadows
+and glows. The rules are
 pure functions in the exporter (the block between `<anchors>` and `</anchors>`), tested by `tools/test-anchors.mjs`. They
 apply to the top level of a full screen and, recursively, to groups that change their size. Per axis:
 
@@ -125,6 +126,9 @@ it the element keeps its distance to the parent's top-left corner.
   "blend": "Normal|Add|Screen|Multiply", "opacity": 1, "sources": [ "/layer/paths" ],
   "background": "001_background.png" }       // optional: the image repeats this background sprite, which lies below it;
                                              // same size, so readers can cut out the pixels that show nothing else
+                                             // optional "slice": { "left", "top", "right", "bottom" }: 9-slice borders in
+                                             // document pixels from the edges of rect; true: the reader should find them;
+                                             // false: never slice. Without the field the reader decides
 
 // live text
 { "kind": "text", "id": "...", "name": "...", "rect": Rect,
@@ -169,6 +173,13 @@ Template contents:
   image uses a material with the "Affinity UI Exporter/Blend" shader, with blend factors per mode (Normal
   `One, OneMinusSrcAlpha`; Add `One, One`; Screen `One, OneMinusSrcColor`; Multiply `DstColor, OneMinusSrcAlpha`;
   light-type modes keep the destination alpha).
+- **9-slice** (`SpriteSlicer`): the longest range of equal columns and of equal rows is found in each sprite (premultiplied,
+  tolerance 1/255, compared with the first column of the range so that slow gradients do not count). A sprite is sliced when
+  a range takes at least half of its axis; then a central range of two pixels is enough on the other axis, which keeps the
+  round ends of pills. All but four columns or rows of a range are cut out, the borders end inside the range, and the
+  `Image` is `Sliced`. The result equals the original at the design size, also between pixels. Axes that are uniform
+  from edge to edge need no border. Sprites with `cover` are only cut on such axes. Borders given in the file are used as
+  they are, corrected for trimmed transparency, and the middle is cut only where it is uniform.
 - **text** → `TextMeshProUGUI` with the first run's font. Runs become rich text (`<color>`, `<size>`, `<cspace>`,
   `<font-weight>` and `<i>` for runs of another weight or style of the same family); art text does not wrap and is
   centred on its box, frame text wraps inside the frame. Paragraph spacing maps to `paragraphSpacing`; the first line

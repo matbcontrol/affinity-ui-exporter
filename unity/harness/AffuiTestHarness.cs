@@ -111,6 +111,8 @@ public static class AffuiTestHarness
         if (rt != null) sb.Append($"  anchors={rt.anchorMin}-{rt.anchorMax} pos={rt.anchoredPosition} size={rt.sizeDelta}");
         foreach (var c in t.GetComponents<Component>())
             if (!(c is Transform)) sb.Append(' ').Append(c.GetType().Name);
+        var image = t.GetComponent<Image>();
+        if (image != null && image.sprite != null) sb.Append($" tex={image.sprite.texture.width}x{image.sprite.texture.height} {image.type} border={image.sprite.border}");
         var tmp = t.GetComponent<TMP_Text>();
         if (tmp != null) sb.Append($" font={(tmp.font ? tmp.font.name : "null")} size={tmp.fontSize} align={tmp.alignment} mat={(tmp.fontSharedMaterial ? tmp.fontSharedMaterial.name : "null")}");
         sb.AppendLine();

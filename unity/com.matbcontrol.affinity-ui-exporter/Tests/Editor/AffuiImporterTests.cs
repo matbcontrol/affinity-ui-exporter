@@ -211,8 +211,8 @@ namespace AffinityUIExporter.Editor.Tests
                 }
 
                 // [stretch:x]: the margins to both sides stay
-                var line = before.RectOf(ElementNamed(s, "Bottom line"));
-                AssertRect(after.RectOf(ElementNamed(s, "Bottom line")), new Rect(line.x, line.y + extra.y, line.width + extra.x, line.height), "Bottom line");
+                var bar = before.RectOf(ElementNamed(s, "Bottom bar"));
+                AssertRect(after.RectOf(ElementNamed(s, "Bottom bar")), new Rect(bar.x, bar.y + extra.y, bar.width + extra.x, bar.height), "Bottom bar");
             }
         }
 
@@ -241,6 +241,60 @@ namespace AffinityUIExporter.Editor.Tests
             var pixels = tex.GetPixels32();
             Assert.That(pixels[0].a, Is.LessThan(32), "the corner shows only the background");
             Assert.That(pixels[tex.height / 2 * tex.width + tex.width / 2].a, Is.EqualTo(255), "the panel is kept");
+        }
+
+        [Test]
+        public void Panels_AreSliced_AndDrawTheOriginalPicture()
+        {
+            var sliced = new List<string>();
+            foreach (var s in _screens)
+                foreach (var e in ElementsOfKind(s, "bake"))
+                {
+                    var rt = (RectTransform)s.nodesById[J.Str(e, "id")].transform;
+                    var image = rt.GetComponent<Image>();
+                    var sprite = image.sprite;
+                    Assert.That(image.type, Is.EqualTo(sprite.border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced), rt.name);
+                    if (image.type != Image.Type.Sliced) continue;
+                    sliced.Add(rt.name);
+
+                    var original = new Texture2D(2, 2);
+                    original.LoadImage(File.ReadAllBytes(Path.Combine(Path.GetFullPath(SampleFolder), s.name + "_assets~", J.Str(e, "image"))));
+                    var full = DesignRect(e);
+                    // the part of the PNG inside the trimmed transparent borders
+                    using (var layout = new LaidOut(s, DesignSize(s)))
+                    {
+                        var r = layout.RectOf(e);
+                        int w = Mathf.RoundToInt(r.width), h = Mathf.RoundToInt(r.height);
+                        int x0 = Mathf.RoundToInt(r.x - full.x), y0 = Mathf.RoundToInt(full.yMax - r.yMax);
+                        var expected = original.GetPixels32();
+                        var actual = SpriteSlicerTests.Expand(sprite.texture, sprite.border, w, h);
+                        for (int y = 0; y < h; y++)
+                            for (int x = 0; x < w; x++)
+                            {
+                                Color32 a = actual[y * w + x], b = expected[(y0 + y) * original.width + x0 + x];
+                                if (Mathf.Abs(a.a - b.a) > 1 || Mathf.Abs(a.r * a.a - b.r * b.a) > 255 || Mathf.Abs(a.g * a.a - b.g * b.a) > 255 || Mathf.Abs(a.b * a.a - b.b * b.a) > 255)
+                                    Assert.Fail($"{rt.name}: {a} instead of {b} at {x}, {y} of {w} x {h}");
+                            }
+                    }
+                    Object.DestroyImmediate(original);
+                }
+            Assert.That(sliced, Is.EquivalentTo(new[] { "Panel shade", "Button background", "Coins background + Coin", "Bottom bar", "Popup panel", "OK button background" }));
+        }
+
+        [Test]
+        public void GivenSliceBorders_CountFromTheShape_NotFromItsShadow()
+        {
+            var s = ScreenNamed("DemoPopup");
+            var e = ElementNamed(s, "Popup panel"); // [9slice:28], a shape of 800 x 460 at 80, 70
+            var sprite = s.nodesById[J.Str(e, "id")].GetComponent<Image>().sprite;
+            using (var layout = new LaidOut(s, DesignSize(s)))
+            {
+                var r = layout.RectOf(e);
+                Assert.That(r.x + sprite.border.x, Is.EqualTo(80 + 28).Within(0.6f));
+                Assert.That(r.yMax - sprite.border.y, Is.EqualTo(70 + 460 - 28).Within(0.6f));
+                Assert.That(r.xMax - sprite.border.z, Is.EqualTo(80 + 800 - 28).Within(0.6f));
+                Assert.That(r.y + sprite.border.w, Is.EqualTo(70 + 28).Within(0.6f));
+            }
         }
 
         private Dictionary<string, object> ElementNamed(Screen s, string name) => Elements(s).Single(e => J.Str(e, "name") == name);

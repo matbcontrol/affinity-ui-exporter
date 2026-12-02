@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole };`)();
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -76,6 +76,15 @@ const tests = {
     assert.deepEqual(parseAnchorTags({ stretch: true }), { x: 'stretch', y: 'stretch' });
     assert.equal(parseAnchorTags({ bake: true }), null);
   },
+  '9-slice tag syntax'() {
+    assert.equal(parseSliceTag(true), true);
+    assert.equal(parseSliceTag('off'), false);
+    assert.deepEqual(parseSliceTag('24'), { left: 24, top: 24, right: 24, bottom: 24 });
+    assert.deepEqual(parseSliceTag('24px'), parseSliceTag('24'));
+    assert.deepEqual(parseSliceTag('24, 16'), { left: 24, top: 16, right: 24, bottom: 16 });
+    assert.deepEqual(parseSliceTag('1 2 3 4.5'), { left: 1, top: 2, right: 3, bottom: 4.5 });
+    for (const wrong of ['', 'auto', '1,2,3', '-4']) assert.equal(parseSliceTag(wrong), null, wrong);
+  },
   'without inference only tags count'() {
     assert.deepEqual(anchors([item(0, 0, W, H), item(1680, 30, 200, 80), item(1680, 960, 200, 80, { tag: parseAnchorTags({ anchor: 'bottom-right' }) })], false),
       ['start/start', 'start/start', 'end/end']);
@@ -93,6 +102,20 @@ const tests = {
   },
   'icons on a full-width bar do not stretch with it'() {
     assert.deepEqual(splitByAnchor([item(0, 0, W, 100), item(30, 20, 60, 60), item(1830, 20, 60, 60), item(100, 20, 60, 60)], W, H), [[0], [1, 3], [2]]);
+  },
+  'shadows do not tie elements, but keep the order of layers'() {
+    const panel = item(440, 300, 1040, 640, { visible: { x: 380, y: 250, w: 1160, h: 790 } }), bar = item(260, 1000, 1400, 36, { visible: { x: 130, y: 990, w: 1660, h: 60 } });
+    assert.deepEqual(anchors([panel, bar]), ['center/center', 'center/end']);
+    // the first and third belong together, but the bar's shadow lies between them
+    const left = item(20, 950, 300, 60), over = item(20, 1020, 120, 50);
+    assert.deepEqual(splitByAnchor([left, { ...bar, tag: parseAnchorTags({ stretch: 'x' }) }, over], W, H), [[0], [1], [2]]);
+  },
+  'a layer can ask for a sprite of its own'() {
+    const back = item(700, 400, 500, 300), panel = item(720, 420, 400, 200, { own: true }), icon = item(800, 500, 40, 40), sheen = item(1150, 650, 50, 50, { dependent: true });
+    assert.deepEqual(splitByAnchor([back, panel, icon], W, H), [[0], [1], [2]]);
+    assert.deepEqual(splitByAnchor([back, panel, icon], W, H, false), [[0], [1], [2]]);
+    assert.deepEqual(splitByAnchor([panel, sheen], W, H), [[0], [1]]);
+    assert.deepEqual(splitByAnchor([back, panel, sheen], W, H), [[0, 1, 2]]); // the backdrop cannot be split
   },
   'an Overlay layer stays with its backdrop'() {
     const bg = item(0, 0, W, H), panel = item(440, 300, 1040, 640), corner = item(0, 900, 120, 180);

@@ -102,6 +102,8 @@ document background must be transparent (document setup); the exporter reports i
 | `[live]` | text stays live even if TextMeshPro cannot reproduce its effects |
 | `[anchor:top-left]`, `[anchor:right]`, `[anchor:bottom]`, `[anchor:center]`, ... | anchored to this corner, edge or the middle of its parent |
 | `[stretch]`, `[stretch:x]`, `[stretch:y]` | keeps its margins to both sides and changes its size with the parent |
+| `[9slice:24]`, `[9slice:24,16]`, `[9slice:8,16,24,16]` | own sprite with these borders, in document pixels from the edges of the shape (all sides; horizontal and vertical; left, top, right, bottom) |
+| `[9slice]`, `[9slice:off]` | own sprite with borders found automatically; own sprite that is never sliced |
 
 Automatic rules:
 - full-screen rasters at the bottom of the screen are treated as mock-up backgrounds;
@@ -128,6 +130,22 @@ turns the inference off; then only tagged elements are anchored, the rest to the
 
 A layer with an Overlay-like blend mode has to be baked together with what is below it. If that includes the screen's
 background, the sprite stays in the middle and the background alone is exported a second time to cover the rest.
+
+### 9-slice
+
+Panels, buttons and lines usually have a middle where all columns or rows look the same. The importer finds it, cuts it out
+of the texture and draws the sprite as a sliced `Image`: a 1040×200 panel becomes a 76×76 texture, looks the same at the
+design size, and keeps its corners when it stretches with the screen or a programmer resizes it. Sprites whose uniform
+middle takes less than half of both axes (icons, painted art) stay whole.
+
+Use a tag on the panel's layer when that is not enough:
+- `[9slice:24]` for panels with a gradient or a texture in the middle. The borders count from the shape itself, without its
+  shadow or glow, so for a rounded rectangle the corner radius is the right value;
+- `[9slice]` when the panel would otherwise be baked together with the decoration on it: the tag gives it its own sprite;
+- `[9slice:off]` when the sprite should scale as a picture.
+
+Inside a button or window group, the tag belongs on the background layer. The automatic part can be turned off per file
+in the `.affui` import settings (**Slice Uniform Sprites**).
 
 ## Importing into Unity
 
@@ -190,7 +208,8 @@ projects the feature does nothing.
 ## Limitations
 
 - Only the current spread is exported (multi-page documents: one spread per export).
-- No 9-slice yet: a stretched panel with rounded corners or a frame is distorted on other proportions.
+- Stretched sprites without a uniform middle are distorted on other proportions, unless they have a `[9slice:...]` tag.
+- Sliced sprites expect the canvas' **Reference Pixels Per Unit** to be 100 (Unity's default); other values scale the borders.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
 - Rotated or skewed text is exported unrotated.
 - TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
@@ -201,7 +220,7 @@ projects the feature does nothing.
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
 - Tested on Windows only.
 
-Planned: 9-slice, texture compression and atlases, symbols as nested prefabs, live vector shapes, macOS.
+Planned: texture compression and atlases, symbols as nested prefabs, live vector shapes, macOS.
 
 ## Tests
 

@@ -20,6 +20,8 @@ First version.
 - Anchors: inferred from the layout (edges, corners, middle, HUD groups, full-width bars) or set with the layer name tags
   `[anchor:...]` and `[stretch]`; full screens stretch to their parent, backgrounds cover it (`AffinityCover`), decoration
   that belongs to different places of the screen becomes separate sprites. Files without anchors import as before.
+- 9-slice: the uniform middle of panels, buttons and lines is found on import and cut out of the texture, and the image is
+  sliced; layer name tags `[9slice:24]`, `[9slice]` and `[9slice:off]` override it.
 - Artboards: one `.affui` screen per artboard (coordinates relative to the artboard, artboard fill as the bottom layer).
 - "Demo Screens" sample (export of `affinity/samples/create-demo-screen.js`, two artboards) and EditMode tests that
   import it.

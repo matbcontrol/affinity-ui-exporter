@@ -22,7 +22,9 @@
 //     THE DOCUMENT BECOMES MODIFIED: save it so the ids survive.
 //
 // Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text), [anchor:top-right],
-// [stretch], [stretch:x], [stretch:y] how the element follows its parent when the screen has another size.
+// [stretch], [stretch:x], [stretch:y] how the element follows its parent when the screen has another size; [9slice],
+// [9slice:24], [9slice:24,16], [9slice:left,top,right,bottom] own sprite with fixed corners and edges, [9slice:off] own
+// sprite without.
 //
 // Never saves or closes the document and never edits geometry; layers hidden for a moment during an export are shown
 // again, and the selection is restored.
@@ -117,7 +119,7 @@ function pathOf(node) {
 function tagsOf(node) {
   const name = safe(() => node.description, '') || '';
   const tags = {};
-  for (const m of name.matchAll(/\[([a-z]+)(?::([^\]]*))?\]/gi)) tags[m[1].toLowerCase()] = m[2] === undefined ? true : m[2];
+  for (const m of name.matchAll(/\[([a-z0-9]+)(?::([^\]]*))?\]/gi)) tags[m[1].toLowerCase()] = m[2] === undefined ? true : m[2];
   return tags;
 }
 
@@ -460,6 +462,17 @@ function parseAnchorTags(tags) {
   return a.x || a.y ? a : null;
 }
 
+// value of a [9slice...] tag -> true (find the borders), false (off), { left, top, right, bottom } or null (not understood)
+function parseSliceTag(value) {
+  if (value === true) return true;
+  if (/^\s*(off|no|none)\s*$/i.test(value)) return false;
+  if (!String(value).trim()) return null;
+  const n = String(value).replace(/px/gi, '').trim().split(/[\s,;]+/).map(Number);
+  if (!n.every((v) => v >= 0 && isFinite(v)) || ![1, 2, 4].includes(n.length)) return null;
+  const [left, top = left, right = left, bottom = top] = n;
+  return { left, top, right, bottom };
+}
+
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const BOTH_AXES = { x: true, y: true };
 
@@ -511,9 +524,11 @@ function assignAnchors(items, W, H, auto = true, resizes = BOTH_AXES) {
 
 // Splits consecutive decoration (in z-order) into sprites that can move apart on a screen of another size: one per anchor.
 // The picture does not change: overlapping layers keep their order, and a layer that depends on its backdrop
-// (items[i].dependent, Overlay-like blends) stays in one sprite with what is below it. Returns lists of indices.
+// (items[i].dependent, Overlay-like blends) stays in one sprite with what is below it. items[i].visible is the box with
+// shadows and glows, when it differs from box; items[i].own asks for a sprite of its own. Returns lists of indices.
 function splitByAnchor(items, W, H, auto = true, resizes = BOTH_AXES) {
   const boxOf = (list) => unionBox(list.map((i) => items[i].box));
+  const visible = (i) => items[i].visible || items[i].box;
   const full = items.map((it) => auto && resizes.x && resizes.y && fillsBoth(it.box, W, H));
   const isMixed = (list) => list.some((i) => full[i]) && !list.every((i) => full[i]);
 
@@ -524,7 +539,7 @@ function splitByAnchor(items, W, H, auto = true, resizes = BOTH_AXES) {
   const above = background === undefined ? head : head.filter((i) => i > background);
   const glued = background === undefined ? [] : [head.filter((i) => i <= background)];
   const units = all.slice(head.length).map((i) => [i]);
-  for (const cluster of clusters(above.map((i) => items[i].box), 0)) {
+  for (const cluster of clusters(above.map(visible), 0)) {
     const members = cluster.map((k) => above[k]);
     if (!members.some((i) => items[i].dependent)) units.push(...members.map((i) => [i]));
     else if (glued.length) glued[0].push(...members);
@@ -540,8 +555,9 @@ function splitByAnchor(items, W, H, auto = true, resizes = BOTH_AXES) {
 
   const parts = []; // { key, members, boxes }
   units.forEach((u, k) => {
-    const box = unitItems[k].box;
-    const key = (u.some((i) => full[i]) ? (isMixed(u) ? 'mixed ' : 'background ') : '') + anchors[k].x + '/' + anchors[k].y;
+    const box = unionBox(u.map(visible));
+    const key = (u.some((i) => full[i]) ? (isMixed(u) ? 'mixed ' : 'background ') : '') + anchors[k].x + '/' + anchors[k].y +
+      (u.length === 1 && items[u[0]].own ? ' own ' + k : '');
     // join the topmost sprite of the same anchor, unless something between them overlaps this layer
     let p = parts.length - 1;
     while (p >= 0 && parts[p].key !== key && clusters([box, ...parts[p].boxes], 0)[0].length === 1) p--;
@@ -569,9 +585,20 @@ function hasHole(boxes, box) {
 const ANCHOR_NAMES = { x: { start: 'left', center: 'center', end: 'right', stretch: 'stretch' }, y: { start: 'top', center: 'middle', end: 'bottom', stretch: 'stretch' } };
 const tagOfNodes = (nodes) => nodes.map((n) => parseAnchorTags(tagsOf(n))).find(Boolean) || null;
 
-// visible box of nodes relative to `area` (spread coordinates), clipped to it: glows may reach outside the screen
-function boxIn(area, nodes) {
-  const boxes = nodes.map(exactBox).filter(Boolean).map((b) => {
+// The shape of a layer without the shadows and glows around it: they reach over to neighbours and over the screen's edges,
+// which says nothing about where the layer belongs.
+function shapeBox(node) {
+  const v = exactBox(node);
+  const b = v && safe(() => node.spreadBaseBox, null);
+  if (!b || !(b.width > 0) || !(b.height > 0)) return v;
+  const x = Math.max(b.x, v.x), y = Math.max(b.y, v.y);
+  const width = Math.min(b.x + b.width, v.x + v.width) - x, height = Math.min(b.y + b.height, v.y + v.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : v;
+}
+
+// box of nodes relative to `area` (spread coordinates), clipped to it
+function boxIn(area, nodes, boxOf = shapeBox) {
+  const boxes = nodes.map(boxOf).filter(Boolean).map((b) => {
     const x = Math.max(0, b.x - area.x), y = Math.max(0, b.y - area.y);
     return { x, y, w: Math.max(1, Math.min(area.width, b.x - area.x + b.width) - x), h: Math.max(1, Math.min(area.height, b.y - area.y + b.height) - y) };
   });
@@ -634,10 +661,37 @@ function anchorEntries(entries, box, resizes) {
   entries.forEach((e, i) => {
     const a = anchors[i];
     if (a.x !== 'start' || a.y !== 'start') e.anchor = { x: ANCHOR_NAMES.x[a.x], y: ANCHOR_NAMES.y[a.y] };
-    // a background keeps its proportions and covers the screen, unless the designer asks for stretching
-    if (e.kind === 'bake' && a.x === 'stretch' && a.y === 'stretch' && !items[i].tag) e.anchor.cover = true;
+    // a background keeps its proportions and covers the screen, unless the designer asks for stretching or slicing
+    if (e.kind === 'bake' && a.x === 'stretch' && a.y === 'stretch' && !items[i].tag && !e.slice) e.anchor.cover = true;
     if (e.kind === 'group' && (a.x === 'stretch' || a.y === 'stretch')) anchorEntries(e.children, e.box, { x: a.x === 'stretch', y: a.y === 'stretch' });
   });
+}
+
+// The "slice" field of a sprite from the [9slice] tags of its layers. The designer counts the borders from the edges of
+// the shape, the file from the edges of the sprite, which also holds shadows and glows around the shape.
+function sliceOf(nodes, rect) {
+  const tagged = nodes.filter((n) => tagsOf(n)['9slice'] !== undefined);
+  if (!tagged.length) return undefined;
+  const value = parseSliceTag(tagsOf(tagged[0])['9slice']);
+  if (value === null) {
+    warn(tagged[0], `[9slice:${tagsOf(tagged[0])['9slice']}] is not understood; use [9slice], [9slice:24], [9slice:24,16], [9slice:left,top,right,bottom] or [9slice:off]`);
+    return undefined;
+  }
+  if (nodes.length > 1) {
+    warn(tagged[0], 'the [9slice] tag is ignored: the layer is baked together with others because of a blend mode like Overlay');
+    return undefined;
+  }
+  if (typeof value === 'boolean') return value;
+  const b = safe(() => tagged[0].spreadBaseBox, null);
+  if (!b) return true;
+  const round = (v) => Math.max(0, Math.round(v * 100) / 100);
+  const x = b.x - screen.x - rect.x, y = b.y - screen.y - rect.y; // the shape inside the sprite
+  return {
+    left: round(value.left && value.left + x),
+    top: round(value.top && value.top + y),
+    right: round(value.right && value.right + rect.w - x - b.width),
+    bottom: round(value.bottom && value.bottom + rect.h - y - b.height),
+  };
 }
 
 // state of the screen being exported (the spread, or one artboard)
@@ -666,12 +720,17 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     runsToBake.push({ entry, nodes });
     return entry;
   };
-  // one sprite per place of the screen the layers belong to
+  // one sprite per place of the screen the layers belong to, and one for every layer with a [9slice] tag
   const makeBakes = (nodes, blend) => {
-    if (!area || nodes.length < 2) return [makeBake(nodes, blend)];
-    const items = nodes.map((n) => ({ box: boxIn(area, [n]), tag: parseAnchorTags(tagsOf(n)), dependent: needsSpreadRender([n]), soft: blendOf(n) !== 'Normal' }));
-    return splitByAnchor(items, area.width, area.height, autoAnchors(), area.resizes).flatMap((part) => {
-      const isFull = (i) => autoAnchors() && area.resizes.x && area.resizes.y && fillsBoth(items[i].box, area.width, area.height);
+    const own = (n) => tagsOf(n)['9slice'] !== undefined;
+    if (nodes.length < 2 || (!area && !nodes.some(own))) return [makeBake(nodes, blend)];
+    const within = area || screenAreaBox(), auto = !!area && autoAnchors();
+    const items = nodes.map((n) => ({
+      box: boxIn(within, [n]), visible: boxIn(within, [n], exactBox), tag: area && parseAnchorTags(tagsOf(n)),
+      dependent: needsSpreadRender([n]), soft: blendOf(n) !== 'Normal', own: own(n),
+    }));
+    return splitByAnchor(items, within.width, within.height, auto, within.resizes).flatMap((part) => {
+      const isFull = (i) => auto && area.resizes.x && area.resizes.y && fillsBoth(items[i].box, area.width, area.height);
       const backgrounds = part.filter(isFull).map((i) => nodes[i]), others = part.filter((i) => !isFull(i)).map((i) => nodes[i]);
       const content = others.filter((n) => blendOf(n) === 'Normal'); // light and shadow alone belong to the background
       if (!backgrounds.length || !content.length) return [makeBake(part.map((i) => nodes[i]), blend)];
@@ -725,6 +784,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     if (isGroup(node) && containsLive(node)) {
       const blockers = groupIsSplittable(node);
       if (!blockers.length) {
+        if (tags['9slice'] !== undefined) warn(node, 'the [9slice] tag works on sprites: put it on the background layer inside this group');
         flush();
         const group = { kind: 'group', id: idFor(node), name: cleanName(node), opacity: safe(() => node.globalOpacity, 1), children: [] };
         const box = area && exactBox(node);
@@ -962,6 +1022,7 @@ function exportScreen(doc, dir, name) {
         r.entry.background = r.underlay.entry.image;
       }
     }
+    if (!r.background) r.entry.slice = sliceOf(r.nodes, rect);
     Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale, box: r.background ? rect : boxIn(screenAreaBox(), r.nodes) });
   }
   const prune = (list) => list.filter((e) => !e.skip).map((e) => (e.kind === 'group' ? Object.assign(e, { children: prune(e.children) }) : e));
