@@ -13,6 +13,10 @@ First version.
 - **Tools > Affinity UI Exporter > Import Bundle Folder...**
 - Each `.affui` keeps a regular `<Screen>.prefab` in sync by element id (`AffuiPrefabSync`): Prefab Variant overrides
   survive renamed, reordered and regrouped layers. The `.affui` itself now holds the sprites, materials and a template.
+- Exporter: settings dialog when run from Affinity's Scripts panel (export folder, name, artboards, sprite scale,
+  options; remembered in the document), summary after the export, `outputFolder` setting with a clear error when
+  Affinity refuses to write there; `tools/affinity-mcp.mjs run --set key=value` and `save` (adds the script to the
+  library).
 - Artboards: one `.affui` screen per artboard (coordinates relative to the artboard, artboard fill as the bottom layer).
 - "Demo Screens" sample (export of `affinity/samples/create-demo-screen.js`, two artboards) and EditMode tests that
   import it.

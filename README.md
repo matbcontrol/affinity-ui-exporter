@@ -42,21 +42,38 @@ Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 The exporter is a single script, `affinity/exporter/export-to-unity.js`.
 
-**From a terminal through Affinity's MCP server** (tested): enable **Settings → Model Context Protocol → Enable Affinity
-MCP** and **Access files on your Desktop**, open the document, then:
+**From Affinity's Scripts panel** (for designers), once:
+1. In **Settings → Scripting** turn on **Enable Affinity Scripting** and add the export folder (by default
+   `Desktop/AffinityExport`, create it first) to the list under **File System access**.
+2. Add the script to the library. The script itself needs the **File System** permission: **Edit Script**, the gear next
+   to **Run** (scripts added through the MCP server get it by default).
+
+Then open the document and run the script. A dialog asks for the export folder, the name, the artboards, the sprite scale
+and the options; the choice is remembered in the document (save it to keep it). A summary is shown when the export is done.
+
+Add the script to the library from the Scripts panel, or with Affinity's MCP server enabled:
 
 ```powershell
-node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
+node tools/affinity-mcp.mjs save affinity/exporter/export-to-unity.js "Unity UI Exporter" "Exports screens for Unity"
 ```
 
-**From Affinity's Scripts panel** (not tested yet): enable **Settings → Scripting → Enable Affinity Scripting** and
-**Access the file system**, add the script to the library and run it with the document open.
+Affinity does not overwrite a library script: to update it, delete the old entry in the Scripts panel first.
+
+**From a terminal through Affinity's MCP server** (automation): enable **Settings → Model Context Protocol → Enable
+Affinity MCP** and **Access files on your Desktop**, open the document, then:
+
+```powershell
+node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set exportName=Menu --set bakeScale=2
+```
+
+Runs through MCP show no dialog and can only write to the Desktop.
 
 **Screens.** Every visible artboard of the current spread is a screen of its own, with coordinates relative to the
 artboard; its fill becomes the bottom layer. A document without artboards is one screen (the whole spread). Layers on
 the pasteboard outside artboards are not exported (the result lists them).
 
-The output goes to `Desktop/AffinityExport/<Document>/`, one pair per screen:
+The output goes to `<export folder>/<name>/` (by default `Desktop/AffinityExport/<Document>/`), one pair per screen.
+Pick a folder inside a Unity project's `Assets` and the screens import by themselves on every export:
 - `<Screen>.affui`: layout (JSON);
 - `<Screen>_assets~/`: baked PNGs, `_preview.png` (reference render of the whole screen) and `_mock_*.png`
   (mock-up backgrounds). The folder name ends with `~`, so Unity does not import it on its own.
@@ -67,9 +84,9 @@ All fonts of the document must be installed on the machine that exports. When a 
 draws a substitute, and the preview and any baked text use the wrong font. The exporter checks this: its result lists
 `missingFonts`, and the `.affui` report contains an error that Unity shows on import.
 
-Options are at the top of the script (`CONFIG`): `bakeScale`, `documentTitle`, `exportName` (folder name, and the screen
-name of a document without artboards), `artboards` (names of the artboards to export; all by default), `writeIds`,
-`outFolder`.
+Options (the dialog, `--set key=value`, or `CONFIG` at the top of the script): `outputFolder`, `exportName` (folder
+name, and the screen name of a document without artboards), `artboards` (names of the artboards to export; all by
+default), `bakeScale`, `writeIds`, `exportPreview`, `documentTitle`, `dialog`.
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not.

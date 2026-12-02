@@ -1,26 +1,30 @@
-// Affinity -> Unity UI exporter (v0.1, MVP).
+// Unity UI Exporter for Affinity 0.1.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
+// https://github.com/matbcontrol/affinity-ui-exporter (MIT)
 //
-// Runs inside Affinity 3.3+ (Scripts panel or MCP execute_script) against the CURRENT document.
-// Output: <Desktop>/AffinityExport/<DocTitle>/
-//   <DocTitle>.affui              JSON layout (format v1, see DESIGN.md)
-//   <DocTitle>_assets~/*.png      baked sprites (folder ends with "~" so Unity does not import it on its own)
-//   <DocTitle>_assets~/_preview.png  full screen render, reference for visual diff
+// Runs inside Affinity 3.3+ on the current document: from the Scripts panel (shows a settings dialog, remembers the
+// settings in the document), or through Affinity's MCP server (tools/affinity-mcp.mjs run ... --set key=value).
+//
+// Output: <export folder>/<name>/, for each screen (every visible artboard, or the whole spread without artboards):
+//   <Screen>.affui                  layout (JSON, format v1, see docs/ARCHITECTURE.md)
+//   <Screen>_assets~/*.png          baked sprites (the "~" keeps Unity from importing the folder by itself)
+//   <Screen>_assets~/_preview.png   render of the whole screen, reference for visual comparison
+// The Unity package imports each .affui and keeps a <Screen>.prefab next to it in sync.
 //
 // What it does:
-//   * walks the visible layer tree bottom-to-top;
-//   * text stays LIVE (TextMeshPro in Unity): content, per-run font/size/colour/tracking, alignment, effects;
-//   * everything else is BAKED by Affinity's own renderer into PNG "runs" (consecutive decorative layers
-//     rendered together, so all effects and blend modes are exact);
-//   * groups that contain live text are kept as containers, unless the group itself has effects, masks or a
-//     non-normal blend: then it is baked whole (the text inside gets baked too, and the report says so);
-//   * full-screen rasters at the bottom of the screen are treated as mock-up backgrounds and not exported
-//     (exported to _assets~ as reference only);
-//   * writes a persistent id into every exported layer as the node tag "unity.id" (one undo step).
-//     THE DOCUMENT BECOMES MODIFIED: the designer saves it so ids survive.
+//   * text stays LIVE (TextMeshPro in Unity): content, per-run font / weight / size / colour / tracking, alignment,
+//     paragraph spacing, shadow / glow / outline; text with effects TextMeshPro cannot reproduce is baked;
+//   * everything else is BAKED by Affinity's own renderer into PNG "runs" (consecutive decorative layers rendered
+//     together), so effects and blend modes are exact;
+//   * groups that contain live text are kept as containers, unless the group has effects, masks or a non-normal blend:
+//     then it is baked whole and the report says so;
+//   * full-screen rasters at the bottom of a screen are treated as mock-up backgrounds (reference only);
+//   * writes a persistent id into every exported layer as the tag "unity.id" (one undo step).
+//     THE DOCUMENT BECOMES MODIFIED: save it so the ids survive.
 //
-// Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text only for now).
+// Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text).
 //
-// Never saves, closes or edits geometry. Restores the user's selection at the end.
+// Never saves or closes the document and never edits geometry; layers hidden for a moment during an export are shown
+// again, and the selection is restored.
 
 const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
@@ -44,7 +48,9 @@ const CONFIG = {
   documentTitle: null, // null = current document; otherwise the title of an open document
   exportName: null, // export folder name, and the screen name when the document has no artboards; null = document title
   artboards: null, // null = every visible artboard is a screen; or a list of artboard names to export
-  outFolder: 'AffinityExport',
+  outputFolder: null, // where export folders are written; null = <Desktop>/AffinityExport. A folder inside a Unity
+                      // project's Assets imports by itself. From the Scripts panel the folder must be listed in
+                      // Settings > Scripting > File System access; through MCP only the Desktop is writable.
   bakeScale: 1, // 1 = document pixels; 2 = @2x sprites (layout stays in document pixels)
   writeIds: true,
   idKey: 'unity.id',
@@ -724,18 +730,26 @@ function exportScreen(doc, dir, name) {
 
 // ---------------------------------------------------------------- settings dialog
 
-const SETTINGS_KEY = 'unity.export'; // settings remembered on the spread, as JSON
+// Settings are remembered as JSON in a tag of a top-level layer (an artboard, usually). The spread itself cannot hold
+// tags: a selection made from it is empty, and the command then silently does nothing.
+const SETTINGS_KEY = 'unity.export';
+const settingsLayer = (spread) => children(spread).find((n) => safe(() => n.hasKey(SETTINGS_KEY), false) === true) || null;
 
 function loadSettings(spread) {
-  const raw = safe(() => (spread.hasKey(SETTINGS_KEY) ? spread.getValueForKey(SETTINGS_KEY) : null), null);
+  const layer = settingsLayer(spread);
+  const raw = layer ? safe(() => layer.getValueForKey(SETTINGS_KEY), null) : null;
   try { return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
 }
 
 function saveSettings(doc, spread, settings) {
   const json = JSON.stringify(settings);
-  if (json === JSON.stringify(loadSettings(spread))) return;
-  safe(() => doc.executeCommand(DocumentCommand.createSetTagValueForKey(Selection.create(doc, spread), SETTINGS_KEY, json)), null);
+  const layer = settingsLayer(spread) || children(spread)[0];
+  if (!layer || json === JSON.stringify(loadSettings(spread))) return;
+  safe(() => doc.executeCommand(DocumentCommand.createSetTagValueForKey(Selection.create(doc, layer), SETTINGS_KEY, json)), null);
 }
+
+const defaultOutputFolder = () => Application.userDesktopPath.replace(/\\/g, '/') + '/AffinityExport';
+const normalizeFolder = (text) => (text || '').trim().replace(/^"|"$/g, '').replace(/\\/g, '/').replace(/\/+$/, '');
 
 const isOk = (result) => (result?.value ?? result) == DialogResult.Ok.value;
 
@@ -746,7 +760,8 @@ function askSettings(doc, spread, artboards) {
   const col = dlg.addColumn();
 
   const exportGroup = col.addGroup('Export');
-  const folder = exportGroup.addTextBox('Folder name', saved.exportName || CONFIG.exportName || sanitize(doc.title || 'Screen'));
+  const output = exportGroup.addTextBox('Export to folder', saved.outputFolder || CONFIG.outputFolder || defaultOutputFolder()).setIsFullWidth();
+  const folder = exportGroup.addTextBox('Name', saved.exportName || CONFIG.exportName || sanitize(doc.title || 'Screen')).setIsFullWidth();
   const scales = ['1x', '2x', '3x', '4x'];
   const scale = exportGroup.addComboBox('Sprite scale', scales, Math.max(0, Math.min(3, (saved.bakeScale || CONFIG.bakeScale) - 1)));
 
@@ -760,17 +775,20 @@ function askSettings(doc, spread, artboards) {
   }
 
   const options = col.addGroup('Options');
-  const ids = options.addCheckBox('Store unity.id tags in the layers', saved.writeIds ?? CONFIG.writeIds);
-  const preview = options.addCheckBox('Export a preview image', saved.exportPreview ?? CONFIG.exportPreview);
-  col.addGroup('Output').addStaticText('', `Desktop/${CONFIG.outFolder}/<folder name>/`);
+  const ids = options.addCheckBox('Store unity.id tags in the layers', saved.writeIds ?? CONFIG.writeIds).setIsFullWidth();
+  const preview = options.addCheckBox('Export a preview image', saved.exportPreview ?? CONFIG.exportPreview).setIsFullWidth();
+  col.addGroup('Output').addStaticText('', 'Files go to <export folder>/<name>/. Inside a Unity project\'s Assets folder they import by themselves.').setIsFullWidth();
 
   if (!isOk(dlg.runModal())) return false;
+  CONFIG.outputFolder = normalizeFolder(output.text) || defaultOutputFolder();
   CONFIG.exportName = sanitize(folder.text || doc.title || 'Screen');
   CONFIG.bakeScale = scale.selectedIndex + 1;
   CONFIG.artboards = artboards.length ? boxes.filter(([, box]) => box.value).map(([name]) => name) : null;
   CONFIG.writeIds = ids.value;
   CONFIG.exportPreview = preview.value;
-  saveSettings(doc, spread, { exportName: CONFIG.exportName, bakeScale: CONFIG.bakeScale, artboards: CONFIG.artboards, writeIds: CONFIG.writeIds, exportPreview: CONFIG.exportPreview });
+  // the default folder is not stored: it is a path of this user's machine
+  const outputFolder = CONFIG.outputFolder === defaultOutputFolder() ? null : CONFIG.outputFolder;
+  saveSettings(doc, spread, { outputFolder, exportName: CONFIG.exportName, bakeScale: CONFIG.bakeScale, artboards: CONFIG.artboards, writeIds: CONFIG.writeIds, exportPreview: CONFIG.exportPreview });
   return true;
 }
 
@@ -797,8 +815,15 @@ function main() {
   if (artboards.length && !wanted.length) return { ok: false, error: 'no artboard selected for export' };
 
   const exportName = sanitize(CONFIG.exportName || doc.title || 'Screen');
-  const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + exportName;
-  FileSystemApi.createDirectories(dir);
+  const dir = (normalizeFolder(CONFIG.outputFolder) || defaultOutputFolder()) + '/' + exportName;
+  try {
+    FileSystemApi.createDirectories(dir);
+  } catch (e) {
+    const hint = CONFIG.dialog
+      ? 'Add the export folder in Settings > Scripting > File System access, and check that the script itself has the File System permission (Edit Script, the gear next to Run).'
+      : 'Scripts run through MCP can only write to the Desktop, with Settings > Model Context Protocol > Access files on your Desktop turned on.';
+    return { ok: false, error: `cannot write to ${dir} (${e && e.message ? e.message : e}). ${hint}` };
+  }
 
   const screens = [];
   // layers lying on the pasteboard next to artboards belong to no screen
