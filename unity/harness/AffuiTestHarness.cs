@@ -60,12 +60,17 @@ public static class AffuiTestHarness
 
             string affui = AffinityUIExporter.Editor.AffuiMenu.CopyBundle(bundle, "Assets/AffinityUI");
             Debug.Log("[harness] imported " + affui);
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(affui);
-            if (prefab == null) throw new Exception("Import produced no prefab");
-
-            File.WriteAllText(Path.Combine(outDir, "hierarchy.txt"), Dump(prefab.transform, 0), Encoding.UTF8);
-            Render(prefab, Path.Combine(outDir, "unity_with_mock.png"), true);
-            Render(prefab, Path.Combine(outDir, "unity_ui_only.png"), false);
+            // a bundle holds one .affui per screen (artboard): render each
+            foreach (string path in Directory.GetFiles(Path.GetDirectoryName(affui), "*.affui"))
+            {
+                string assetPath = path.Replace(Path.DirectorySeparatorChar, '/');
+                string screen = Path.GetFileNameWithoutExtension(assetPath);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffinityUIExporter.Editor.AffuiPrefabSync.PrefabPathFor(assetPath));
+                if (prefab == null) throw new Exception("Import produced no prefab for " + assetPath);
+                File.WriteAllText(Path.Combine(outDir, screen + "_hierarchy.txt"), Dump(prefab.transform, 0), Encoding.UTF8);
+                Render(prefab, Path.Combine(outDir, screen + "_with_mock.png"), true);
+                Render(prefab, Path.Combine(outDir, screen + "_ui_only.png"), false);
+            }
         }
         catch (Exception e)
         {

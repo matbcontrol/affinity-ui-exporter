@@ -17,7 +17,7 @@
 
 1. Скрипт внутри Affinity (JavaScript SDK, Affinity 3.3+) обходит слои, оставляет текст живым, остальное собирает в «прогоны» по порядку слоёв и просит Affinity отрендерить каждый в PNG. Рядом пишется `.affui` (раскладка в JSON), а в каждый экспортированный слой записывается тег `unity.id`.
 2. Пакет для Unity импортирует `.affui` как префаб (ScriptedImporter): `Image` для запечённых прогонов, `TextMeshProUGUI` для текста, `RectTransform` по раскладке документа.
-3. Программисты пишут логику в **Prefab Variant**; повторный экспорт перегенерирует базовый префаб, не трогая вариант.
+3. Рядом с каждым `.affui` лежит обычный `<Экран>.prefab`, который синхронизируется с макетом: объекты сопоставляются по id, поэтому повторный экспорт обновляет позиции, спрайты и тексты, а работа программистов в **Prefab Variant** остаётся на месте, даже если дизайнер переименовал, переставил или перегруппировал слои.
 
 Подробности и формат файла: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (на английском).
 
@@ -27,7 +27,7 @@
 |---|---|
 | `affinity/exporter/export-to-unity.js` | экспортёр, запускается внутри Affinity 3.3+ |
 | `affinity/samples/create-demo-screen.js` | создаёт демо-документ для сэмпла пакета и тестов |
-| `unity/com.matbcontrol.affinity-ui-exporter/` | пакет для Unity (UPM): импортёр `.affui`, шейдеры, инструменты шрифтов, фича для URP, сэмпл «Demo Screen» и EditMode-тесты |
+| `unity/com.matbcontrol.affinity-ui-exporter/` | пакет для Unity (UPM): импортёр `.affui`, шейдеры, инструменты шрифтов, фича для URP, сэмпл «Demo Screens» и EditMode-тесты |
 | `unity/harness/` | batchmode-харнесс: импорт бандла и рендер префаба в PNG |
 | `tools/affinity-mcp.mjs` | клиент MCP-сервера Affinity, запускает скрипты Affinity из терминала |
 | `tools/png-*.mjs` | проверка PNG и сравнение рендеров |
@@ -36,23 +36,41 @@
 
 Экспортёр — один файл, `affinity/exporter/export-to-unity.js`.
 
-**Из терминала через MCP-сервер Affinity** (проверено): включить **Settings → Model Context Protocol → Enable Affinity MCP** и **Access files on your Desktop**, открыть документ и выполнить:
+**Из панели Scripts в Affinity** (для дизайнеров), один раз:
+1. В **Settings → Scripting** включить **Enable Affinity Scripting** и добавить папку экспорта (по умолчанию `Рабочий стол/AffinityExport`, её нужно создать заранее) в список **File System access**.
+2. Добавить скрипт в библиотеку. Самому скрипту нужно разрешение **File System**: **Edit Script**, шестерёнка рядом с **Run** (у скриптов, добавленных через MCP, оно уже включено).
+
+Дальше открыть документ и запустить скрипт. Диалог спросит папку экспорта, имя, артборды, масштаб спрайтов и опции; выбор запоминается в документе (сохраните его, чтобы выбор остался). По окончании показывается итог.
+
+Добавить скрипт в библиотеку можно в панели Scripts или, при включённом MCP-сервере Affinity, командой:
 
 ```powershell
-node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
+node tools/affinity-mcp.mjs save affinity/exporter/export-to-unity.js "Unity UI Exporter" "Exports screens for Unity"
 ```
 
-**Из панели Scripts в Affinity** (ещё не проверено): включить **Settings → Scripting → Enable Affinity Scripting** и **Access the file system**, добавить скрипт в библиотеку и запустить при открытом документе.
+Affinity не перезаписывает скрипты в библиотеке: для обновления сначала удалите старую запись в панели Scripts.
 
-Результат лежит в `Рабочий стол/AffinityExport/<Документ>/`:
-- `<Документ>.affui` — раскладка (JSON);
-- `<Документ>_assets~/` — запечённые PNG, `_preview.png` (эталонный рендер всего экрана) и `_mock_*.png` (подложки). Имя папки заканчивается на `~`, поэтому Unity не импортирует её сама.
+**Из терминала через MCP-сервер Affinity** (автоматизация): включить **Settings → Model Context Protocol → Enable Affinity MCP** и **Access files on your Desktop**, открыть документ и выполнить:
+
+```powershell
+node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set exportName=Menu --set bakeScale=2
+```
+
+Запуск через MCP идёт без диалога и может писать только на рабочий стол.
+
+**Экраны.** Каждый видимый артборд текущего разворота становится отдельным экраном с координатами от угла артборда; его заливка становится нижним слоем. Документ без артбордов — один экран (весь разворот). Слои на монтажном столе вне артбордов не экспортируются (результат их перечисляет).
+
+Результат лежит в `<папка экспорта>/<имя>/` (по умолчанию `Рабочий стол/AffinityExport/<Документ>/`), по паре файлов на экран. Если выбрать папку внутри `Assets` Unity-проекта, экраны будут импортироваться сами при каждом экспорте:
+- `<Экран>.affui` — раскладка (JSON);
+- `<Экран>_assets~/` — запечённые PNG, `_preview.png` (эталонный рендер всего экрана) и `_mock_*.png` (подложки). Имя папки заканчивается на `~`, поэтому Unity не импортирует её сама.
 
 Экспортёр записывает в слои тег `unity.id`, после этого документ становится изменённым. **Сохраните его**, чтобы ID сохранились.
 
 Шрифты документа должны быть установлены на машине, где идёт экспорт. Если шрифта нет, Affinity молча рисует заменой, и превью с запечённым текстом получаются не тем шрифтом. Экспортёр это проверяет: в результате есть список `missingFonts`, а в отчёте `.affui` будет ошибка, которую Unity покажет при импорте.
 
-Настройки задаются в начале скрипта (`CONFIG`): `bakeScale`, `documentTitle`, `screenName`, `writeIds`, `outFolder`.
+Настройки (диалог, `--set key=value` или `CONFIG` в начале скрипта): `outputFolder`, `exportName` (имя папки и имя экрана у документа без артбордов), `artboards` (имена артбордов для экспорта; по умолчанию все), `bakeScale`, `writeIds`, `exportPreview`, `documentTitle`, `dialog`.
+
+Слои с режимами наложения вроде Overlay рендерятся всем экраном с ненадолго скрытыми остальными слоями, поэтому фон документа должен быть прозрачным (настройки документа); если это не так, экспортёр сообщит.
 
 ### Теги в именах слоёв
 
@@ -75,14 +93,23 @@ node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
    `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter`
    (или **Install package from disk** и выбрать `package.json`).
 2. Импортировать TMP Essential Resources, если в проекте их ещё нет.
-3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выбрать папку экспорта. Она скопируется в `Assets/AffinityUI/<Документ>/`, а `.affui` станет префабом.
+3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выбрать папку экспорта. Она скопируется в `Assets/AffinityUI/<Документ>/`, и рядом с каждым `<Экран>.affui` появится `<Экран>.prefab`.
 4. Поставить префаб под Canvas с `CanvasScaler` (Scale With Screen Size, reference resolution равен размеру документа).
 5. Шрифты: положить TTF/OTF в проект, выделить их и выбрать **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. Рядом появится динамический SDF-ассет с PostScript-именем шрифта, имя пропишется в Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), начертания одного семейства свяжутся между собой (жирное слово внутри обычного текста возьмёт настоящий Bold), и все `.affui` переимпортируются. Без записи в карте импортёр ищет TMP-ассет по PostScript-имени, затем по семейству, а если не найдёт, берёт запасной шрифт и пишет предупреждение.
-6. Логику писать в **Prefab Variant** импортированного префаба. Найти элемент из кода можно по `AffinityNode.id`.
+6. Логику писать в **Prefab Variant** от `<Экран>.prefab`. Найти элемент из кода можно по `AffinityNode.id`.
 
-### Сэмпл Demo Screen
+### Повторный экспорт и Prefab Variant
 
-**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screen → Import** копирует в проект экспорт демо-экрана и импортирует его как префаб. Он сделан скриптом `affinity/samples/create-demo-screen.js`, который строит тот же документ в Affinity (шрифт Roboto), так что весь путь можно пройти самому.
+Каждый импорт `.affui` обновляет `<Экран>.prefab` на месте, сопоставляя объекты по `AffinityNode.id` (тег `unity.id`, который экспортёр хранит в каждом слое Affinity):
+
+- **Обновляется из макета:** имена объектов, порядок и родители, раскладка `RectTransform`, компоненты `Image`, `TextMeshProUGUI` и `CanvasGroup`. Новые слои добавляются, удалённые удаляются вместе со всем, что под ними.
+- **Сохраняется:** всё, что сделано в Prefab Variant (изменённые свойства, добавленные компоненты и дочерние объекты, включённость), а также компоненты и объекты, добавленные прямо в базовый префаб.
+
+Правки переживают переименование, перестановку и перегруппировку слоёв, потому что id не меняется. Копия слоя в Affinity при следующем экспорте получает новый id. Тесты пакета проверяют это на варианте и изменённом повторном экспорте.
+
+### Сэмпл Demo Screens
+
+**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screens → Import** копирует в проект экспорт демо-документа (два артборда: экран и всплывающее окно) и создаёт префаб для каждого. Он сделан скриптом `affinity/samples/create-demo-screen.js`, который строит тот же документ в Affinity (шрифт Roboto), так что весь путь можно пройти самому.
 
 ### Linear color space и URP
 
@@ -95,7 +122,7 @@ Affinity смешивает слои в sRGB. В Linear-проекте Unity с�
 
 ## Ограничения
 
-- Документ экспортируется как один экран (текущий spread). Артборды пока не поддерживаются.
+- Экспортируется только текущий разворот (у многостраничных документов — один разворот за экспорт).
 - Всё привязано к левому верхнему углу родителя; растягивания и 9-slice пока нет.
 - Векторные фигуры запекаются в спрайты (в масштабе `bakeScale`), а не воссоздаются живыми векторами.
 - Повёрнутый или наклонённый текст экспортируется без поворота.
@@ -105,11 +132,11 @@ Affinity смешивает слои в sRGB. В Linear-проекте Unity с�
 - Gamma-UI в URP: Screen и Multiply прямо над 3D-сценой (без UI-фона под ними) приближённые; HDR-значения сцены под UI обрезаются до 1; сторонние UI-шейдеры в буфере смешиваются линейно.
 - Проверено только под Windows.
 
-В планах: артборды, диалог настроек в Affinity, якоря и 9-slice, символы как вложенные префабы, атласы текстур, живые векторы, macOS.
+В планах: диалог настроек в Affinity, якоря и 9-slice, символы как вложенные префабы, атласы текстур, живые векторы, macOS.
 
 ## Тесты
 
-В пакете есть EditMode-тесты: они импортируют сэмпл Demo Screen и сверяют префаб с его `.affui`. Чтобы их запустить, добавьте пакет в `testables` в `Packages/manifest.json` проекта:
+В пакете есть EditMode-тесты: они импортируют сэмпл Demo Screens и сверяют каждый префаб с его `.affui`. Чтобы их запустить, добавьте пакет в `testables` в `Packages/manifest.json` проекта:
 
 ```json
 "testables": [ "com.matbcontrol.affinity-ui-exporter" ]
@@ -134,7 +161,7 @@ Affinity смешивает слои в sRGB. В Linear-проекте Unity с�
 ```
 
 ```powershell
-node tools/png-compare.mjs <bundle>\<Doc>_assets~\_preview.png <out-dir>\unity_with_mock.png out\cmp 0.25
+node tools/png-compare.mjs <bundle>\<Screen>_assets~\_preview.png <out-dir>\<Screen>_with_mock.png out\cmp 0.25
 ```
 
 Файлы харнесса кладутся в `Assets/Editor/` тестового проекта; `AffuiUrpHarness.cs` требует URP в этом проекте.

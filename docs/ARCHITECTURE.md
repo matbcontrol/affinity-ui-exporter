@@ -22,7 +22,9 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
 
 `affinity/exporter/export-to-unity.js`, Affinity 3.3+ JavaScript SDK.
 
-1. **Walk** the visible layers of the current spread from bottom to top.
+1. **Screens**: every visible artboard of the current spread is a screen (coordinates relative to the artboard, its
+   fill baked as the bottom layer); without artboards the spread is one screen. Then, per screen:
+   **walk** the visible layers from bottom to top.
 2. **Classify** every layer:
    - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline) and whose
      blend mode is Normal. Tags `[live]` / `[bake]` override.
@@ -53,7 +55,8 @@ transform (the node transform of a frame only resizes the frame).
 
 ## `.affui` format, version 1
 
-UTF-8 JSON. Coordinates are document pixels, origin at the top-left of the spread, Y down. Colours are `#RRGGBBAA`.
+UTF-8 JSON, one file per screen. Coordinates are document pixels, origin at the top-left of the screen (artboard or
+spread), Y down. Element ids are unique across all screens of a document. Colours are `#RRGGBBAA`.
 
 ```jsonc
 {
@@ -61,8 +64,8 @@ UTF-8 JSON. Coordinates are document pixels, origin at the top-left of the sprea
   "version": 1,
   "generator": "Unity UI Exporter for Affinity 0.1.0",
   "exportedAt": "2026-12-01T22:40:00.000Z",
-  "source": { "title": "Screen", "path": "C:/.../Screen.af" },
-  "screen": { "name": "Screen", "width": 3840, "height": 2160, "bakeScale": 1 },
+  "source": { "title": "Screens", "path": "C:/.../Screens.af", "artboard": "Main menu" },   // artboard: null without artboards
+  "screen": { "name": "Main_menu", "width": 3840, "height": 2160, "bakeScale": 1 },
   "assetsFolder": "Screen_assets~",
   "preview": "_preview.png",                 // or null
   "mocks": [ { "name": "...", "rect": Rect, "image": "_mock_01_x.png", "scale": 1 } ],
@@ -103,7 +106,18 @@ Readers must ignore unknown fields. Breaking changes increase `version`.
 
 ## Importer (Unity side)
 
-`unity/com.matbcontrol.affinity-ui-exporter`, `ScriptedImporter` for `.affui`.
+`unity/com.matbcontrol.affinity-ui-exporter`: `AffuiImporter` (`ScriptedImporter` for `.affui`) and `AffuiPrefabSync`.
+
+The importer builds the uGUI hierarchy described below as a **template** sub-asset of the `.affui` (with the sprites and
+materials), and `AffuiPrefabSync` (an `AssetPostprocessor`) then updates a regular `<Screen>.prefab` next to it.
+The two steps exist because objects inside a prefab produced by a ScriptedImporter get file ids derived from their
+names and hierarchy path, which Unity recomputes on every import (explicit identifiers for hierarchy objects are
+ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
+prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
+ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
+`CanvasGroup`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+
+Template contents:
 
 - Root `RectTransform` of screen size; children anchored and pivoted top-left:
   `anchoredPosition = (x − parent.x, −(y − parent.y))`. Everything is on the `UI` layer.

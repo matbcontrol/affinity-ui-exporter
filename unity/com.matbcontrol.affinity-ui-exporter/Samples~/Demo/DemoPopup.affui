@@ -1,0 +1,309 @@
+{
+ "format": "affui",
+ "version": 1,
+ "generator": "Unity UI Exporter for Affinity 0.1.0",
+ "exportedAt": "2026-12-02T12:03:05.429Z",
+ "source": {
+  "title": "<Untitled>",
+  "path": "",
+  "artboard": "DemoPopup"
+ },
+ "screen": {
+  "name": "DemoPopup",
+  "width": 960,
+  "height": 600,
+  "bakeScale": 1
+ },
+ "assetsFolder": "DemoPopup_assets~",
+ "preview": "_preview.png",
+ "mocks": [],
+ "fonts": [
+  {
+   "ps": "Roboto-Bold",
+   "family": "Roboto",
+   "live": 4,
+   "baked": 0,
+   "installed": true
+  },
+  {
+   "ps": "Roboto-Regular",
+   "family": "Roboto",
+   "live": 4,
+   "baked": 0,
+   "installed": true
+  },
+  {
+   "ps": "Roboto-Italic",
+   "family": "Roboto",
+   "live": 1,
+   "baked": 0,
+   "installed": true
+  }
+ ],
+ "root": [
+  {
+   "kind": "bake",
+   "id": "u891915943250",
+   "name": "DemoPopup background",
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 960,
+    "h": 600
+   },
+   "image": "001_DemoPopup_background.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/"
+   ],
+   "scale": 1
+  },
+  {
+   "kind": "bake",
+   "id": "ub8de2a07a733",
+   "name": "Popup panel",
+   "rect": {
+    "x": 50,
+    "y": 52,
+    "w": 860,
+    "h": 520
+   },
+   "image": "002_Popup_panel.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Popup panel"
+   ],
+   "scale": 1
+  },
+  {
+   "kind": "text",
+   "id": "u12dd761a4d60",
+   "name": "Popup title",
+   "rect": {
+    "x": 358.88671875,
+    "y": 122.5234375,
+    "w": 242.125,
+    "h": 37.984375
+   },
+   "textKind": "art",
+   "text": "SETTINGS",
+   "runs": [
+    {
+     "text": "SETTINGS",
+     "font": {
+      "ps": "Roboto-Bold",
+      "family": "Roboto",
+      "weight": 700,
+      "italic": false
+     },
+     "size": 52,
+     "tracking": 0,
+     "colour": "#fff4d6ff"
+    }
+   ],
+   "align": "Centre",
+   "leading": {
+    "type": "RelativeToIdeal",
+    "relative": 1,
+    "absolute": 0,
+    "modern": true
+   },
+   "paragraphSpacing": {
+    "before": 0,
+    "after": 0
+   },
+   "opacity": 1,
+   "blend": "Normal",
+   "effects": []
+  },
+  {
+   "kind": "text",
+   "id": "u65167a751989",
+   "name": "Popup body",
+   "rect": {
+    "x": 160,
+    "y": 210,
+    "w": 640,
+    "h": 200
+   },
+   "textKind": "frame",
+   "text": "Sound effects: on\nMusic: off\nChanges apply after a restart.",
+   "runs": [
+    {
+     "text": "Sound effects: ",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 30,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    },
+    {
+     "text": "on\n",
+     "font": {
+      "ps": "Roboto-Bold",
+      "family": "Roboto",
+      "weight": 700,
+      "italic": false
+     },
+     "size": 30,
+     "tracking": 0,
+     "colour": "#ffaa46ff"
+    },
+    {
+     "text": "Music: ",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 30,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    },
+    {
+     "text": "off\n",
+     "font": {
+      "ps": "Roboto-Bold",
+      "family": "Roboto",
+      "weight": 700,
+      "italic": false
+     },
+     "size": 30,
+     "tracking": 0,
+     "colour": "#ffaa46ff"
+    },
+    {
+     "text": "Changes apply ",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 26,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    },
+    {
+     "text": "after a restart",
+     "font": {
+      "ps": "Roboto-Italic",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": true
+     },
+     "size": 26,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    },
+    {
+     "text": ".",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 26,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    }
+   ],
+   "align": "Left",
+   "leading": {
+    "type": "RelativeToIdeal",
+    "relative": 1,
+    "absolute": 0,
+    "modern": true
+   },
+   "paragraphSpacing": {
+    "before": 0,
+    "after": 10
+   },
+   "opacity": 1,
+   "blend": "Normal",
+   "effects": []
+  },
+  {
+   "kind": "group",
+   "id": "ub2c6fd9ccf5b",
+   "name": "OK button",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "ua30441bdda6c",
+     "name": "OK button background",
+     "rect": {
+      "x": 360,
+      "y": 420,
+      "w": 240,
+      "h": 80
+     },
+     "image": "003_OK_button_background.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/OK button/OK button background"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "text",
+     "id": "uf4c6cf1b1eef",
+     "name": "OK button label",
+     "rect": {
+      "x": 455.17578125,
+      "y": 445.171875,
+      "w": 51.66015625,
+      "h": 29.21875
+     },
+     "textKind": "art",
+     "text": "OK",
+     "runs": [
+      {
+       "text": "OK",
+       "font": {
+        "ps": "Roboto-Bold",
+        "family": "Roboto",
+        "weight": 700,
+        "italic": false
+       },
+       "size": 40,
+       "tracking": 0,
+       "colour": "#ffffffff"
+      }
+     ],
+     "align": "Centre",
+     "leading": {
+      "type": "RelativeToIdeal",
+      "relative": 1,
+      "absolute": 0,
+      "modern": true
+     },
+     "paragraphSpacing": {
+      "before": 0,
+      "after": 0
+     },
+     "opacity": 1,
+     "blend": "Normal",
+     "effects": []
+    }
+   ],
+   "rect": {
+    "x": 360,
+    "y": 420,
+    "w": 240,
+    "h": 80
+   }
+  }
+ ],
+ "report": []
+}
