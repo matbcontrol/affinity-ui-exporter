@@ -5,7 +5,7 @@
 // baked (gradient overlay), frame text with coloured, bold and italic runs and paragraph spacing, Add / Multiply /
 // Overlay blend modes, a group kept as a container (button with a live label), a group baked whole (badge with an
 // effect), an artboard fill, elements anchored to the corners and edges of the screen (a HUD group, corner decoration, a
-// line that stretches), and [mock] / [bake] / [stretch:x] layer tags. Its export is the package sample and the fixture of the
+// bar that stretches), 9-sliced panels, and [mock] / [bake] / [stretch:x] / [9slice:28] layer tags. Its export is the package sample and the fixture of the
 // importer tests.
 //
 // Run inside Affinity 3.3+ (Scripts panel, or `node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js`).
@@ -267,8 +267,9 @@ if (doc) {
     shape('Corner right', roundedRect(150, 150, 75), [W - 110, H - 110, 150, 150], solid(rgba(230, 60, 90, 140)));
   });
 
-  step('bottom line [stretch:x]', () => {
-    shape('Bottom line [stretch:x]', ShapeRectangle.create(), [160, H - 40, W - 320, 4], solid(rgba(150, 156, 190, 160)));
+  step('bottom bar [stretch:x]', () => {
+    const n = shape('Bottom bar [stretch:x]', roundedRect(W - 320, 36, 18), [160, H - 54, W - 320, 36], solid(rgba(20, 24, 46, 220)));
+    outerShadow(n, { radius: 6, offset: 2, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.5 });
   });
 
   step('HUD (group spread over the screen)', () => {
@@ -291,7 +292,9 @@ if (doc) {
   });
 
   step('popup panel', () => {
-    const n = shape('Popup panel', roundedRect(800, 460, 28), [px + 80, py + 70, 800, 460], solid(rgba(36, 42, 78)));
+    // the gradient leaves no uniform middle, so the borders are given: the corner radius
+    const box = { x: px + 80, y: py + 70, width: 800, height: 460 };
+    const n = shape('Popup panel [9slice:28]', roundedRect(800, 460, 28), [box.x, box.y, 800, 460], gradient([[rgba(54, 60, 112), 0], [rgba(30, 34, 64), 1]], box));
     outerShadow(n, { radius: 30, offset: 12, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.6 });
   });
 

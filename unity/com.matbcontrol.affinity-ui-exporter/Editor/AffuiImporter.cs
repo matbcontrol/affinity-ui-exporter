@@ -20,7 +20,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(11, "affui")]
+    [ScriptedImporter(12, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -29,6 +29,9 @@ namespace AffinityUIExporter.Editor
 
         [Tooltip("Crop fully transparent borders of baked sprites and move the element accordingly.")]
         public bool trimTransparentBorders = true;
+
+        [Tooltip("Cut the uniform middle out of panels, buttons and lines and draw them as sliced images: smaller textures, and the corners keep their shape when the element is resized. Borders given in Affinity ([9slice:24]) are applied either way.")]
+        public bool sliceUniformSprites = true;
 
         [Tooltip("Add the mock-up background from Affinity as a disabled, EditorOnly child for alignment checks.")]
         public bool includeMockReference = true;
@@ -251,6 +254,7 @@ namespace AffinityUIExporter.Editor
             var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             tex.LoadImage(File.ReadAllBytes(path), false);
             var rect = ReadRect(e);
+            var designRect = rect;
             float scale = J.Num(e, "scale", _bakeScale);
             string background = J.Str(e, "background");
             if (!string.IsNullOrEmpty(background)) CutBackground(tex, Path.Combine(_assetsDir, background));
@@ -263,23 +267,48 @@ namespace AffinityUIExporter.Editor
                 rect = new Rect(rect.x + crop.x / scale, rect.y + crop.yMaxFromTop / scale, crop.width / scale, crop.height / scale);
             }
 
+            var anchor = Anchor.Read(e);
+            var border = kind == "bake" ? Slice(ref tex, e, designRect, rect, scale, anchor.cover) : Vector4.zero;
+
             string id = J.Str(e, "id") ?? file;
             tex.name = Path.GetFileNameWithoutExtension(file);
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Bilinear;
-            var sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f * scale, 0, SpriteMeshType.FullRect);
+            var sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f * scale, 0, SpriteMeshType.FullRect, border);
             sprite.name = tex.name;
             _ctx.AddObjectToAsset(Unique($"{kind}-tex-{id}"), tex);
             _ctx.AddObjectToAsset(Unique($"{kind}-sprite-{id}"), sprite);
 
-            var rt = CreateRect(J.Str(e, "name", tex.name), parent, rect, parentRect, Anchor.Read(e));
+            var rt = CreateRect(J.Str(e, "name", tex.name), parent, rect, parentRect, anchor);
             var image = rt.gameObject.AddComponent<Image>();
             image.sprite = sprite;
+            image.type = border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced;
             image.raycastTarget = false;
             image.color = new Color(1, 1, 1, J.Num(e, "opacity", 1f));
             var material = BlendMaterial(J.Str(e, "blend", "Normal"));
             if (material != null) image.material = material;
             return rt;
+        }
+
+        // designRect: the sprite's rect in the file, which the borders refer to; rect: after trimming
+        private Vector4 Slice(ref Texture2D tex, object e, Rect designRect, Rect rect, float scale, bool cover)
+        {
+            if (J.Has(e, "slice") && J.Obj(e, "slice") == null && !J.Bool(e, "slice")) return Vector4.zero; // [9slice:off]
+            var given = J.Obj(e, "slice");
+            if (given != null)
+            {
+                return SpriteSlicer.AtBorders(ref tex, new Vector4(
+                    J.Num(given, "left") - (rect.xMin - designRect.xMin),
+                    J.Num(given, "bottom") - (designRect.yMax - rect.yMax),
+                    J.Num(given, "right") - (designRect.xMax - rect.xMax),
+                    J.Num(given, "top") - (rect.yMin - designRect.yMin)) * scale);
+            }
+            bool requested = J.Bool(e, "slice");
+            if (!requested && !sliceUniformSprites) return Vector4.zero;
+            var border = SpriteSlicer.Auto(ref tex, requested, cover);
+            if (requested && border == Vector4.zero && !cover)
+                _ctx.LogImportWarning($"[Affinity] {J.Str(e, "name")}: [9slice] found no uniform middle to stretch; give the borders, like [9slice:24]");
+            return border;
         }
 
         /// <summary>A sprite that had to be baked together with the screen's background (below an Overlay-like layer) lies
