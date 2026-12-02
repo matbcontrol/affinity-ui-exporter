@@ -32,8 +32,14 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
      reference only.
    - Everything else is **decoration**: consecutive decoration layers are merged into one **bake run**.
 3. **Blend modes**: Normal, Add, Screen and Multiply runs are kept separate and blended by the Unity shader.
-   Backdrop-dependent modes (Overlay, Soft Light, ...) are merged into the previous run, so Affinity renders them
-   against their real backdrop.
+   Backdrop-dependent modes (Overlay, Soft Light, ...) need their backdrop, which Unity cannot read, so they are
+   baked together with the decoration below them: the chain of consecutive decoration runs right below the layer is
+   collapsed into one run with it (separable runs absorbed this way are rendered by Affinity, which is exact). When
+   live elements lie between the layer and the nearest decoration, the layer joins that decoration and is drawn below
+   them; the report warns if it overlaps them. With no decoration below it at all, it is baked on its own and drawn
+   as Normal.
+   Exporting a selection renders these modes as Normal, so runs containing them are rendered as the whole spread with
+   every other layer hidden for the moment of the export (visibility is restored); the importer trims the borders.
 4. **Bake** each run: the run's layers become the document selection, and the union of their exact visible boxes,
    snapped outwards to whole pixels, is exported as PNG at `bakeScale`. The user's selection is restored afterwards.
 5. **Ids**: each exported element gets a persistent id from the layer tag `unity.id`; missing or duplicated ids are
@@ -82,7 +88,8 @@ UTF-8 JSON. Coordinates are document pixels, origin at the top-left of the sprea
 { "kind": "text", "id": "...", "name": "...", "rect": Rect,
   "textKind": "art|frame",                   // art text: rect is the text box; frame text: rect is the frame
   "text": "full text, \n between paragraphs",
-  "runs": [ { "text": "...", "font": { "ps": "...", "family": "..." }, "size": 42, "tracking": 0, "colour": "#..." } ],
+  "runs": [ { "text": "...", "font": { "ps": "...", "family": "...", "weight": 700, "italic": false },
+              "size": 42, "tracking": 0, "colour": "#..." } ],
   "align": "Left|Centre|Right|JustifyLeft|...",
   "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true },
   "paragraphSpacing": { "before": 0, "after": 12 },    // px
@@ -104,13 +111,15 @@ Readers must ignore unknown fields. Breaking changes increase `version`.
   image uses a material with the "Affinity UI Exporter/Blend" shader, with blend factors per mode (Normal
   `One, OneMinusSrcAlpha`; Add `One, One`; Screen `One, OneMinusSrcColor`; Multiply `DstColor, OneMinusSrcAlpha`;
   light-type modes keep the destination alpha).
-- **text** → `TextMeshProUGUI`. Runs become rich text (`<color>`, `<size>`, `<cspace>`); art text does not wrap and is
+- **text** → `TextMeshProUGUI` with the first run's font. Runs become rich text (`<color>`, `<size>`, `<cspace>`,
+  `<font-weight>` and `<i>` for runs of another weight or style of the same family); art text does not wrap and is
   centred on its box, frame text wraps inside the frame. Paragraph spacing maps to `paragraphSpacing`; the first line
   of frame text is lifted from the ascent to the cap height. Effects map to the TMP SDF material: outer shadow / glow
   → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
   units (`samplingPointSize / (gradientScale × fontSize)` per pixel).
 - **Fonts**: Font Map assets (PostScript name → TMP font asset), then TMP assets named after the PostScript name or
-  family, then a fallback with a warning.
+  family, then a fallback with a warning. The font tools fill each font asset's weight table with the other weights of
+  its family (read from the TTF/OTF `name` and `OS/2` tables), so `<font-weight=700>` uses the real bold typeface.
 - **group** → empty `RectTransform` (a `CanvasGroup` when opacity < 1).
 - Each element gets an `AffinityNode` component with its id; the report is shown as import warnings.
 - Mock-ups go under a disabled, `EditorOnly` child "_Mockup (editor only)".

@@ -30,7 +30,8 @@ Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | Path | What it is |
 |---|---|
 | `affinity/exporter/export-to-unity.js` | the exporter, runs inside Affinity 3.3+ |
-| `unity/com.matbcontrol.affinity-ui-exporter/` | Unity package (UPM): `.affui` importer, shaders, font tools, URP feature |
+| `affinity/samples/create-demo-screen.js` | creates the demo document used by the package sample and the tests |
+| `unity/com.matbcontrol.affinity-ui-exporter/` | Unity package (UPM): `.affui` importer, shaders, font tools, URP feature, the "Demo Screen" sample and EditMode tests |
 | `unity/harness/` | batchmode test harness: imports a bundle and renders the prefab to PNG |
 | `tools/affinity-mcp.mjs` | client for Affinity's MCP server, runs Affinity scripts from a terminal |
 | `tools/png-*.mjs` | PNG inspection and render comparison |
@@ -60,7 +61,7 @@ All fonts of the document must be installed on the machine that exports. When a 
 draws a substitute, and the preview and any baked text use the wrong font. The exporter checks this: its result lists
 `missingFonts`, and the `.affui` report contains an error that Unity shows on import.
 
-Options are at the top of the script (`CONFIG`): `bakeScale`, `documentTitle`, `writeIds`, `outFolder`.
+Options are at the top of the script (`CONFIG`): `bakeScale`, `documentTitle`, `screenName`, `writeIds`, `outFolder`.
 
 ### Layer name tags
 
@@ -89,10 +90,16 @@ Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included
 4. Put the prefab under a Canvas with a `CanvasScaler` (Scale With Screen Size, reference resolution = document size).
 5. Fonts: add the TTF/OTF files to the project, select them and choose
    **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. This creates a dynamic SDF font asset named
-   after the font's PostScript name, registers it in the Font Map (`Assets/AffinityUI/AffinityFontMap.asset`) and
-   reimports all `.affui` files. Without a map entry the importer looks for a TMP font asset by PostScript name, then by
+   after the font's PostScript name, registers it in the Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), links the
+   weights of each family (so a bold word inside regular text uses the real bold font) and reimports all `.affui` files. Without a map entry the importer looks for a TMP font asset by PostScript name, then by
    family, and otherwise falls back with a warning.
 6. Write logic in a **Prefab Variant** of the imported prefab. Find elements from code by `AffinityNode.id`.
+
+### Demo Screen sample
+
+**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screen → Import** copies an exported demo
+screen into the project and imports it as a prefab. It was made with `affinity/samples/create-demo-screen.js`, which
+builds the same document in Affinity (font: Roboto), so you can also try the whole round trip yourself.
 
 ### Linear colour space and URP
 
@@ -117,6 +124,8 @@ projects the feature does nothing.
 - Everything is anchored to the top-left corner of its parent; no stretching, no 9-slice yet.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
 - Rotated or skewed text is exported unrotated.
+- TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
+- Different font families inside one text layer are drawn with the first run's font (weights and italics of the same family are fine).
 - Text frames: the first baseline is placed at the cap height below the top of the frame. This was measured on one
   document; Affinity's "first baseline" frame setting is not exposed by the SDK.
 - URP gamma UI: Screen and Multiply directly over the 3D scene (with no UI background under them) are approximated;
@@ -126,7 +135,24 @@ projects the feature does nothing.
 Planned: artboards, a settings dialog in Affinity, anchors and 9-slice, symbols as nested prefabs, texture atlases,
 live vector shapes, macOS.
 
-## Testing in batchmode
+## Tests
+
+The package has EditMode tests that import the Demo Screen sample and check the prefab against its `.affui` file. To
+run them, add the package to `testables` in the project's `Packages/manifest.json`:
+
+```json
+"testables": [ "com.matbcontrol.affinity-ui-exporter" ]
+```
+
+then use **Window → General → Test Runner → EditMode**, or from a terminal:
+
+```powershell
+& "<Unity>EditorUnity.exe" -batchmode -projectPath <project> -runTests -testPlatform EditMode -testResults results.xml
+```
+
+The project needs TextMesh Pro's essential resources (for the fallback font).
+
+## Testing in batchmode (visual comparison)
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Setup -logFile setup.log

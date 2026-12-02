@@ -1,0 +1,23 @@
+{
+  "name": "AffinityUIExporter.Editor.Tests",
+  "rootNamespace": "AffinityUIExporter.Editor.Tests",
+  "references": [
+    "AffinityUIExporter",
+    "AffinityUIExporter.Editor",
+    "Unity.TextMeshPro",
+    "UnityEngine.UI",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "autoReferenced": false
+}

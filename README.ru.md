@@ -26,7 +26,8 @@
 | Путь | Что это |
 |---|---|
 | `affinity/exporter/export-to-unity.js` | экспортёр, запускается внутри Affinity 3.3+ |
-| `unity/com.matbcontrol.affinity-ui-exporter/` | пакет для Unity (UPM): импортёр `.affui`, шейдеры, инструменты шрифтов, фича для URP |
+| `affinity/samples/create-demo-screen.js` | создаёт демо-документ для сэмпла пакета и тестов |
+| `unity/com.matbcontrol.affinity-ui-exporter/` | пакет для Unity (UPM): импортёр `.affui`, шейдеры, инструменты шрифтов, фича для URP, сэмпл «Demo Screen» и EditMode-тесты |
 | `unity/harness/` | batchmode-харнесс: импорт бандла и рендер префаба в PNG |
 | `tools/affinity-mcp.mjs` | клиент MCP-сервера Affinity, запускает скрипты Affinity из терминала |
 | `tools/png-*.mjs` | проверка PNG и сравнение рендеров |
@@ -51,7 +52,7 @@ node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
 
 Шрифты документа должны быть установлены на машине, где идёт экспорт. Если шрифта нет, Affinity молча рисует заменой, и превью с запечённым текстом получаются не тем шрифтом. Экспортёр это проверяет: в результате есть список `missingFonts`, а в отчёте `.affui` будет ошибка, которую Unity покажет при импорте.
 
-Настройки задаются в начале скрипта (`CONFIG`): `bakeScale`, `documentTitle`, `writeIds`, `outFolder`.
+Настройки задаются в начале скрипта (`CONFIG`): `bakeScale`, `documentTitle`, `screenName`, `writeIds`, `outFolder`.
 
 ### Теги в именах слоёв
 
@@ -76,8 +77,12 @@ node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
 2. Импортировать TMP Essential Resources, если в проекте их ещё нет.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выбрать папку экспорта. Она скопируется в `Assets/AffinityUI/<Документ>/`, а `.affui` станет префабом.
 4. Поставить префаб под Canvas с `CanvasScaler` (Scale With Screen Size, reference resolution равен размеру документа).
-5. Шрифты: положить TTF/OTF в проект, выделить их и выбрать **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. Рядом появится динамический SDF-ассет с PostScript-именем шрифта, имя пропишется в Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), и все `.affui` переимпортируются. Без записи в карте импортёр ищет TMP-ассет по PostScript-имени, затем по семейству, а если не найдёт, берёт запасной шрифт и пишет предупреждение.
+5. Шрифты: положить TTF/OTF в проект, выделить их и выбрать **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. Рядом появится динамический SDF-ассет с PostScript-именем шрифта, имя пропишется в Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), начертания одного семейства свяжутся между собой (жирное слово внутри обычного текста возьмёт настоящий Bold), и все `.affui` переимпортируются. Без записи в карте импортёр ищет TMP-ассет по PostScript-имени, затем по семейству, а если не найдёт, берёт запасной шрифт и пишет предупреждение.
 6. Логику писать в **Prefab Variant** импортированного префаба. Найти элемент из кода можно по `AffinityNode.id`.
+
+### Сэмпл Demo Screen
+
+**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screen → Import** копирует в проект экспорт демо-экрана и импортирует его как префаб. Он сделан скриптом `affinity/samples/create-demo-screen.js`, который строит тот же документ в Affinity (шрифт Roboto), так что весь путь можно пройти самому.
 
 ### Linear color space и URP
 
@@ -94,13 +99,31 @@ Affinity смешивает слои в sRGB. В Linear-проекте Unity с�
 - Всё привязано к левому верхнему углу родителя; растягивания и 9-slice пока нет.
 - Векторные фигуры запекаются в спрайты (в масштабе `bakeScale`), а не воссоздаются живыми векторами.
 - Повёрнутый или наклонённый текст экспортируется без поворота.
+- TextMesh Pro не рисует лигатуры («ffi», «fl»), поэтому строка с лигатурой в Unity получается чуть другой длины.
+- Разные семейства шрифтов внутри одного текстового слоя рисуются шрифтом первого фрагмента (веса и курсив одного семейства работают).
 - Текст в рамке: первая базовая линия ставится на высоте заглавной буквы от верха рамки. Это замерено на одном документе; настройку рамки «первая базовая линия» SDK не отдаёт.
 - Gamma-UI в URP: Screen и Multiply прямо над 3D-сценой (без UI-фона под ними) приближённые; HDR-значения сцены под UI обрезаются до 1; сторонние UI-шейдеры в буфере смешиваются линейно.
 - Проверено только под Windows.
 
 В планах: артборды, диалог настроек в Affinity, якоря и 9-slice, символы как вложенные префабы, атласы текстур, живые векторы, macOS.
 
-## Проверка в batchmode
+## Тесты
+
+В пакете есть EditMode-тесты: они импортируют сэмпл Demo Screen и сверяют префаб с его `.affui`. Чтобы их запустить, добавьте пакет в `testables` в `Packages/manifest.json` проекта:
+
+```json
+"testables": [ "com.matbcontrol.affinity-ui-exporter" ]
+```
+
+и откройте **Window → General → Test Runner → EditMode**, либо из терминала:
+
+```powershell
+& "<Unity>EditorUnity.exe" -batchmode -projectPath <project> -runTests -testPlatform EditMode -testResults results.xml
+```
+
+В проекте должны быть TMP Essential Resources (для запасного шрифта).
+
+## Проверка в batchmode (визуальное сравнение)
 
 ```powershell
 & "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Setup -logFile setup.log

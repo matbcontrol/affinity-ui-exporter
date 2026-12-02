@@ -1,0 +1,243 @@
+// Creates "Demo Screen", the sample document of Unity UI Exporter for Affinity.
+//
+// The document exercises the exporter's rules: live text with effects TextMeshPro can reproduce, text that must be
+// baked (gradient overlay), frame text with coloured runs and paragraph spacing, Add / Multiply / Overlay blend modes,
+// a group kept as a container (button with a live label), a group baked whole (badge with an effect), and [mock] /
+// [bake] layer tags. Its export is the package sample and the fixture of the importer tests.
+//
+// Run inside Affinity 3.3+ (Scripts panel, or `node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js`).
+// A new document is created; save it yourself. Uses the font Roboto (Apache License 2.0, fonts.google.com).
+'use strict';
+
+const { Document, NewDocumentOptions, InsertionMode } = require('/document.js');
+const { AddChildNodesCommandBuilder, DocumentCommand } = require('/commands.js');
+const { Rectangle, Point, Transform } = require('/geometry.js');
+const { ShapeNodeDefinition, ArtTextNodeDefinition, FrameTextNodeDefinition, ContainerNodeDefinition } = require('/nodes.js');
+const { Selection } = require('/selections.js');
+const { ShapeRectangle, ShapeEllipse, ShapeCornerType } = require('/shapes.js');
+const { StoryBuilder } = require('/storybuilder.js');
+const { StoryDelta, GlyphAttDoubleType, ParagraphAttDoubleType, ParagraphAlignXType } = require('/storydelta.js');
+const { FontWeight } = require('/fonts.js');
+const { Colour, ColourStop, Gradient } = require('/colours.js');
+const { FillDescriptor, GradientFill, GradientFillType } = require('/fills.js');
+const { OuterShadowLayerEffect, OuterGlowLayerEffect, OutlineLayerEffect, GradientOverlayLayerEffect, GaussianBlurLayerEffect } = require('/layereffects.js');
+const Common = require('affinity:common');
+
+const W = 1920, H = 1080;
+const FONT = 'Roboto';
+const steps = [];
+
+function step(name, fn) {
+  try {
+    const v = fn();
+    steps.push({ step: name, ok: true });
+    return v;
+  } catch (e) {
+    steps.push({ step: name, ok: false, error: String(e && e.message ? e.message : e) });
+    return null;
+  }
+}
+
+const rgba = (r, g, b, a = 255) => Colour.createRGBA8({ r, g, b, alpha: a });
+const solid = (c) => FillDescriptor.createSolid(c, Common.BlendMode.Normal);
+
+// linear gradient across a box (the fill's unit square is mapped onto the box)
+function gradient(stops, { x, y, width, height }) {
+  const g = Gradient.create(stops.map(([c, at]) => new ColourStop(c, at)));
+  const xf = Transform.createTranslate(x, y).multiply(Transform.createScale(width, height));
+  return FillDescriptor.create(GradientFill.create(g, GradientFillType.Linear), true, xf, Common.BlendMode.Normal, false);
+}
+
+// ---------------------------------------------------------------- document
+
+const doc = step('create document', () => {
+  const o = NewDocumentOptions.createDefault();
+  o.units = Common.UnitType.Pixel;
+  o.dpi = 72;
+  o.width = W;
+  o.height = H;
+  o.isTransparentBackground = true;
+  o.createArtboard = false;
+  return Document.create(o);
+});
+
+function add(def, parent) {
+  // explicit target: otherwise new nodes go next to the selection or into the current layer.
+  // Inside_AtBack appends to the child list, i.e. on top of the earlier siblings.
+  doc.selection = null;
+  const b = AddChildNodesCommandBuilder.create();
+  b.setInsertionTarget(parent || doc.currentSpread);
+  b.setInsertionMode(InsertionMode.Inside_AtBack);
+  b.addNode(def);
+  doc.executeCommand(b.createCommand(true));
+  return doc.selection.firstNode;
+}
+
+const sel = (node) => Selection.create(doc, node);
+const run = (cmd) => doc.executeCommand(cmd);
+
+function shape(name, shapeObj, [x, y, w, h], fill, parent) {
+  const def = ShapeNodeDefinition.createDefault();
+  def.shape = shapeObj;
+  def.setBoundingRectangle(new Rectangle(x, y, w, h));
+  def.userDescription = name;
+  const node = add(def, parent);
+  run(DocumentCommand.createSetBrushFill(sel(node), fill));
+  run(DocumentCommand.createSetPenFill(sel(node), FillDescriptor.createNone()));
+  return node;
+}
+
+function roundedRect(w, h, r) {
+  const s = ShapeRectangle.create();
+  for (const c of [s.topLeft, s.topRight, s.bottomRight, s.bottomLeft]) {
+    c.cornerType = ShapeCornerType.Round;
+    c.setRadius(r / Math.min(w, h), w, h); // the SDK takes the radius relative to the shorter side
+  }
+  return s;
+}
+
+function story(isFrame, runs, { align = null, spaceAfter = null } = {}) {
+  const sb = StoryBuilder.create();
+  if (isFrame) sb.setToFrameTextDefaultStyle(doc.dpi, doc.rasterFormat);
+  else sb.setToArtisticTextDefaultStyle(doc.dpi, doc.rasterFormat);
+  if (align !== null) sb.applyParagraphDelta(StoryDelta.createAlignX(align));
+  if (spaceAfter !== null) sb.applyParagraphDelta(StoryDelta.createParagraphDouble(ParagraphAttDoubleType.SpaceAfter, spaceAfter));
+  for (const r of runs) {
+    if (r.paragraphBreak) { sb.addParagraphBreak(); continue; }
+    sb.applyGlyphDelta(StoryDelta.createFamilyName(r.font || FONT));
+    sb.applyGlyphDelta(StoryDelta.createWeight(r.bold ? FontWeight.Bold : FontWeight.Normal));
+    sb.applyGlyphDelta(StoryDelta.createGlyphDouble(GlyphAttDoubleType.Height, r.size));
+    sb.applyGlyphDelta(StoryDelta.createBrushFill(solid(r.colour)));
+    sb.addText(r.text);
+  }
+  return sb;
+}
+
+function artText(name, runs, [x, baselineY], opts, parent) {
+  const def = ArtTextNodeDefinition.createFromStoryBuilder(new Point(x, baselineY), story(false, runs, opts));
+  def.userDescription = name;
+  return add(def, parent);
+}
+
+function frameText(name, runs, [x, y, w, h], opts, parent) {
+  const def = FrameTextNodeDefinition.createFromStoryBuilder(new Rectangle(x, y, w, h), story(true, runs, opts));
+  def.userDescription = name;
+  return add(def, parent);
+}
+
+function container(name) {
+  return add(ContainerNodeDefinition.create(name));
+}
+
+function outerShadow(node, { radius, offset, angleDeg, colour, opacity = 1 }) {
+  const fx = OuterShadowLayerEffect.create();
+  fx.enabled = true;
+  fx.radius = radius;
+  fx.offset = offset;
+  fx.angle = angleDeg * Math.PI / 180;
+  fx.colour = colour;
+  fx.opacity = opacity;
+  run(DocumentCommand.createSetOuterShadowLayerEffect(sel(node), fx, 0));
+}
+
+// ---------------------------------------------------------------- layers, bottom to top
+
+if (doc) {
+  step('reference mock', () => {
+    // [mock]: reference only, not exported as UI; at the bottom like a screenshot of the target design
+    shape('Reference [mock]', ShapeRectangle.create(), [0, 0, W, H], solid(rgba(255, 0, 255)));
+  });
+
+  step('background', () => {
+    shape('Background', ShapeRectangle.create(), [0, 0, W, H], gradient([[rgba(40, 46, 84), 0], [rgba(12, 14, 26), 1]], { x: 0, y: 0, width: W, height: H }));
+  });
+
+  step('light (Add)', () => {
+    const n = shape('Light', ShapeEllipse.create(), [560, 120, 800, 360], solid(rgba(255, 150, 60, 200)));
+    const blur = GaussianBlurLayerEffect.create();
+    blur.enabled = true;
+    blur.radius = 90;
+    run(DocumentCommand.createSetGaussianBlurLayerEffect(sel(n), blur));
+    run(DocumentCommand.createSetBlendMode(sel(n), Common.BlendMode.Add));
+  });
+
+  step('panel', () => {
+    const n = shape('Panel', roundedRect(1040, 640, 36), [440, 300, 1040, 640], solid(rgba(30, 36, 66, 235)));
+    outerShadow(n, { radius: 40, offset: 16, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.6 });
+  });
+
+  step('sheen (Overlay)', () => {
+    const n = shape('Sheen', roundedRect(1040, 120, 36), [440, 300, 1040, 120], solid(rgba(255, 255, 255, 90)));
+    run(DocumentCommand.createSetBlendMode(sel(n), Common.BlendMode.Overlay));
+  });
+
+  step('panel shade (Multiply)', () => {
+    const n = shape('Panel shade', roundedRect(1040, 200, 36), [440, 740, 1040, 200], solid(rgba(120, 110, 200, 255)));
+    run(DocumentCommand.createSetBlendMode(sel(n), Common.BlendMode.Multiply));
+  });
+
+  step('title', () => {
+    const n = artText('Title', [{ text: 'DEMO SCREEN', size: 84, bold: true, colour: rgba(255, 244, 214) }], [W / 2, 250], { align: ParagraphAlignXType.Centre });
+    outerShadow(n, { radius: 12, offset: 6, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.7 });
+  });
+
+  step('title spark (Add over live text)', () => {
+    // a light over live text cannot be baked with the background: it stays a separate Add sprite blended by Unity
+    const n = shape('Title spark', ShapeEllipse.create(), [1150, 170, 220, 90], solid(rgba(255, 220, 150, 230)));
+    const blur = GaussianBlurLayerEffect.create();
+    blur.enabled = true;
+    blur.radius = 28;
+    run(DocumentCommand.createSetGaussianBlurLayerEffect(sel(n), blur));
+    run(DocumentCommand.createSetBlendMode(sel(n), Common.BlendMode.Add));
+  });
+
+  step('subtitle (gradient overlay, baked)', () => {
+    const n = artText('Subtitle', [{ text: 'exported from Affinity', size: 40, bold: false, colour: rgba(255, 255, 255) }], [W / 2, 380], { align: ParagraphAlignXType.Centre });
+    const fx = GradientOverlayLayerEffect.create();
+    fx.enabled = true;
+    fx.fillDescriptor = gradient([[rgba(255, 200, 90), 0], [rgba(255, 90, 140), 1]], n.spreadBaseBox);
+    run(DocumentCommand.createSetGradientOverlayLayerEffect(sel(n), fx, 0));
+  });
+
+  step('body (frame text)', () => {
+    const grey = rgba(210, 212, 230), accent = rgba(255, 170, 70);
+    frameText('Body', [
+      { text: 'Text stays ', size: 32, colour: grey },
+      { text: 'live', size: 32, bold: true, colour: accent },
+      { text: ' in Unity: TextMeshPro with the same font, size, colours and spacing.', size: 32, colour: grey },
+      { paragraphBreak: true },
+      { text: 'Decoration is baked by Affinity itself, so effects and blend modes match.', size: 32, colour: grey },
+    ], [520, 430, 880, 240], { spaceAfter: 14 });
+  });
+
+  step('button (group with live label)', () => {
+    const c = container('Button');
+    const bg = shape('Button background', roundedRect(360, 96, 48), [780, 790, 360, 96], solid(rgba(255, 150, 60)), c);
+    outerShadow(bg, { radius: 10, offset: 4, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.5 });
+    const label = artText('Button label', [{ text: 'PLAY', size: 44, bold: true, colour: rgba(255, 255, 255) }], [960, 854], { align: ParagraphAlignXType.Centre }, c);
+    const fx = OutlineLayerEffect.create();
+    fx.enabled = true;
+    fx.radius = 3;
+    fx.colour = rgba(120, 50, 10);
+    run(DocumentCommand.createSetOutlineLayerEffect(sel(label), fx, 0));
+  });
+
+  step('badge (group with effect, baked whole)', () => {
+    const c = container('Badge');
+    shape('Badge background', ShapeEllipse.create(), [1340, 250, 170, 170], solid(rgba(230, 60, 90)), c);
+    artText('Badge label', [{ text: 'NEW', size: 40, bold: true, colour: rgba(255, 255, 255) }], [1425, 350], { align: ParagraphAlignXType.Centre }, c);
+    const fx = OuterGlowLayerEffect.create();
+    fx.enabled = true;
+    fx.radius = 24;
+    fx.colour = rgba(255, 90, 120);
+    run(DocumentCommand.createSetOuterGlowLayerEffect(sel(c), fx));
+  });
+
+  step('footer [bake]', () => {
+    artText('Footer [bake]', [{ text: 'v0.1 sample', size: 24, colour: rgba(150, 156, 190) }], [W - 120, H - 70], { align: ParagraphAlignXType.Right });
+  });
+
+  step('deselect', () => { doc.selection = null; });
+}
+
+console.log(JSON.stringify({ document: doc ? doc.title : null, steps }, null, 1));

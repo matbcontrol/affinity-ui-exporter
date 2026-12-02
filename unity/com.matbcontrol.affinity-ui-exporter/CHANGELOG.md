@@ -7,7 +7,10 @@ First version.
 - `.affui` importer (ScriptedImporter): uGUI prefab with baked sprites (`Image`) and live `TextMeshProUGUI` text,
   stable ids in `AffinityNode`, Add / Screen / Multiply blend modes, text shadow / glow / outline via TMP materials,
   paragraph spacing and first-baseline placement like Affinity.
-- Font Map asset and **Assets > Affinity UI Exporter > Create TMP Font Asset and Map Entry**.
+- Font Map asset and **Assets > Affinity UI Exporter > Create TMP Font Asset and Map Entry**; weights of a family are
+  linked through the TMP weight table, runs of another weight / style use `<font-weight>` / `<i>`.
+- Backdrop-dependent blend modes (Overlay, ...) are baked with all decoration below them, back to the last live element.
 - **Tools > Affinity UI Exporter > Import Bundle Folder...**
+- "Demo Screen" sample (export of `affinity/samples/create-demo-screen.js`) and EditMode tests that import it.
 - URP: `AffinityGammaUIFeature` blends UI in gamma space in Linear projects, single camera and camera stacks;
   **Tools > Affinity UI Exporter > Set Up Gamma UI for URP**.

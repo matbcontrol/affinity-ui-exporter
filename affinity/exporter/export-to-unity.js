@@ -38,6 +38,7 @@ const FontsNative = require('affinity:fonts');
 
 const CONFIG = {
   documentTitle: null, // null = current document; otherwise the title of an open document
+  screenName: null, // name of the exported screen and its files; null = document title
   outFolder: 'AffinityExport',
   bakeScale: 1, // 1 = document pixels; 2 = @2x sprites (layout stays in document pixels)
   writeIds: true,
@@ -108,6 +109,10 @@ function cleanName(node) {
   return (safe(() => node.description, '') || '').replace(/\s*\[[^\]]*\]\s*/g, ' ').trim() || 'Layer';
 }
 
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
 function exactBox(node) {
   const b = safe(() => NodeApi.getExactSpreadVisibleBox(node.handle, false, false), null);
   if (!b || !isFinite(b.x) || !isFinite(b.y) || !(b.width > 0) || !(b.height > 0) || Math.abs(b.x) > 1e7) return null;
@@ -166,7 +171,16 @@ function newId() {
   return id;
 }
 
+const idByNode = new Map(); // nodeId -> id given in this export (a node can start more than one entry while runs merge)
 function idFor(node) {
+  const key = String(node.nodeId);
+  if (idByNode.has(key)) return idByNode.get(key);
+  const id = assignId(node);
+  idByNode.set(key, id);
+  return id;
+}
+
+function assignId(node) {
   const existing = safe(() => (node.hasKey(CONFIG.idKey) ? node.getValueForKey(CONFIG.idKey) : null), null);
   if (existing && !usedIds.has(existing)) {
     usedIds.add(existing);
@@ -282,7 +296,7 @@ function textNode(node, id) {
     noteFont(safe(() => font.postscriptName, null), safe(() => font.familyName, null), true);
     runs.push({
       text: safe(() => story.getText(pos, end - pos), ''),
-      font: { ps: safe(() => font.postscriptName, null), family: safe(() => font.familyName, null) },
+      font: { ps: safe(() => font.postscriptName, null), family: safe(() => font.familyName, null), weight: safe(() => font.weight, null), italic: safe(() => font.isItalic, null) },
       size: (safe(() => a.height, 0) || 0) * scale,
       tracking: safe(() => a.characterSpacing, 0) || 0,
       colour: fc ? fc.colour : null,
@@ -361,16 +375,18 @@ function groupIsSplittable(node) {
 
 const screen = { w: 0, h: 0 };
 const runsToBake = []; // { entry, nodes }
+const entryNodes = new Map(); // emitted entry -> Affinity nodes it was made from (for overlap checks)
 const mocks = [];
 
 function walkContainer(container, out, depth, isScreenRoot) {
   let run = null;
+  const makeBake = (nodes, blend) => {
+    const entry = { kind: 'bake', id: idFor(nodes[0]), name: nodes.map(cleanName).join(' + ').slice(0, 80), rect: null, image: null, blend: blend || 'Normal', opacity: 1, sources: nodes.map(pathOf) };
+    runsToBake.push({ entry, nodes });
+    return entry;
+  };
   const flush = () => {
-    if (run && run.nodes.length) {
-      const entry = { kind: 'bake', id: idFor(run.nodes[0]), name: run.nodes.map(cleanName).join(' + ').slice(0, 80), rect: null, image: null, blend: run.blend || 'Normal', opacity: 1, sources: run.nodes.map(pathOf) };
-      runsToBake.push({ entry, nodes: run.nodes });
-      out.push(entry);
-    }
+    if (run && run.nodes.length) out.push(makeBake(run.nodes, run.blend));
     run = null;
   };
 
@@ -395,7 +411,9 @@ function walkContainer(container, out, depth, isScreenRoot) {
 
     if (isText(node) && isLiveText(node)) {
       flush();
-      out.push(textNode(node, idFor(node)));
+      const textEntry = textNode(node, idFor(node));
+      entryNodes.set(textEntry, [node]);
+      out.push(textEntry);
       continue;
     }
     if (isText(node) && !tags.bake) {
@@ -408,6 +426,7 @@ function walkContainer(container, out, depth, isScreenRoot) {
         flush();
         const group = { kind: 'group', id: idFor(node), name: cleanName(node), opacity: safe(() => node.globalOpacity, 1), children: [] };
         walkContainer(node, group.children, depth + 1, false);
+        entryNodes.set(group, [node]);
         out.push(group);
         continue;
       }
@@ -423,20 +442,43 @@ function walkContainer(container, out, depth, isScreenRoot) {
         flush();
         run = { nodes: [node], blend };
         flush();
-      } else if (run && run.nodes.length) {
-        run.nodes.push(node); // backdrop-dependent blend: bake together with what is below it
       } else {
-        // previous emitted bake in this container (across live text) is the best backdrop we have
-        const prev = [...out].reverse().find((e) => e.kind === 'bake' && e.blend === 'Normal');
-        const prevRun = prev && runsToBake.find((r) => r.entry === prev);
-        if (prevRun) {
-          prevRun.nodes.push(node);
-          prev.sources.push(pathOf(node));
-          warn(node, `blend ${blend} needs its backdrop: baked into "${prev.name}" (drawn below the live text in between)`, 'info');
+        // Backdrop-dependent blend (Overlay, Soft Light, ...): Affinity has to render it over its real backdrop, so it is
+        // baked together with the decoration below it: the pending run plus the chain of bake entries before it.
+        // When live elements separate it from the nearest decoration, it joins that decoration and is drawn below them
+        // (reported when it overlaps them). Separable runs absorbed this way are rendered by Affinity, which is exact.
+        const hadRun = !!(run && run.nodes.length);
+        let chainEnd = out.length;
+        if (!hadRun) while (chainEnd > 0 && out[chainEnd - 1].kind !== 'bake') chainEnd--;
+        let chainStart = chainEnd;
+        while (chainStart > 0 && out[chainStart - 1].kind === 'bake') chainStart--;
+        const between = out.slice(chainEnd);
+        const absorbed = out.splice(chainStart, chainEnd - chainStart);
+        const nodes = [];
+        for (const e of absorbed) {
+          const i = runsToBake.findIndex((r) => r.entry === e);
+          if (i >= 0) {
+            nodes.push(...runsToBake[i].nodes);
+            runsToBake.splice(i, 1);
+          }
+        }
+        if (hadRun) nodes.push(...run.nodes);
+        nodes.push(node);
+        const box = exactBox(node);
+        const overlaps = (list) => list.some((e) => (entryNodes.get(e) || []).some((n) => { const b = exactBox(n); return !box || (b && rectsOverlap(box, b)); }));
+        if (!absorbed.length && !hadRun) {
+          warn(node, `blend ${blend} has no decoration below it in this container; baked on its own, colours will differ`);
+          run = { nodes };
+        } else if (between.length) {
+          const names = between.map((e) => e.name).join(', ');
+          if (overlaps(between)) warn(node, `blend ${blend} baked with the decoration below it, so it is drawn below ${names}, which it overlaps`);
+          else warn(node, `blend ${blend} baked with the decoration below ${names} (no overlap)`, 'info');
+          out.splice(chainStart, 0, makeBake(nodes));
+          run = null;
         } else {
-          run = { nodes: [node] };
-          flush();
-          warn(node, `blend ${blend} baked without its backdrop; colours will differ`);
+          if (overlaps(out)) warn(node, `blend ${blend} overlaps live layers below it; in Unity it does not blend with them, colours will differ there`);
+          warn(node, `blend ${blend} baked together with the decoration below it (${absorbed.length + (hadRun ? 1 : 0)} run(s))`, 'info');
+          run = { nodes };
         }
       }
       continue;
@@ -470,13 +512,49 @@ function exportNodes(doc, nodes, file, rect) {
   const area = FileExportArea.createForSelection(doc.selection);
   const opts = FileExportOptions.createWithPresetName('PNG');
   const size = CONFIG.bakeScale === 1 ? null : { width: rect.w * CONFIG.bakeScale, height: rect.h * CONFIG.bakeScale };
+  return collectExportError(doc.export(file, opts, area, size));
+}
+
+function collectExportError(records) {
   let error = null;
-  doc.export(file, opts, area, size).enumerate((rec) => {
+  records.enumerate((rec) => {
     const msg = safe(() => rec.errorMessage, null);
     if (msg) error = msg;
     return 0;
   });
   return error;
+}
+
+// Exporting a selection renders backdrop-dependent blend modes (Overlay, ...) as Normal. Runs containing them are
+// rendered as the whole spread instead, with every layer outside the run hidden for the moment of the export; the
+// Unity importer trims the transparent borders. Visibility is restored afterwards.
+function needsSpreadRender(nodes) {
+  const dependsOnBackdrop = (n) => safe(() => n.isVisible, true) !== false && (!SEPARABLE_BLENDS.has(blendOf(n)) || children(n).some(dependsOnBackdrop));
+  return nodes.some(dependsOnBackdrop);
+}
+
+function exportNodesAsSpread(doc, spread, nodes, file) {
+  const keep = new Set(nodes.map((n) => String(n.nodeId)));
+  const contains = (n) => keep.has(String(n.nodeId)) || children(n).some(contains);
+  const hidden = [];
+  (function hideOthers(parent) {
+    for (const c of children(parent)) {
+      if (keep.has(String(c.nodeId))) continue;
+      if (contains(c)) { hideOthers(c); continue; }
+      if (safe(() => c.isVisible, true) === false) continue;
+      hidden.push(c);
+    }
+  })(spread);
+  const setVisible = (list, visible) => { if (list.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, list), visible)); };
+  try {
+    setVisible(hidden, false);
+    doc.selection = null;
+    const opts = FileExportOptions.createWithPresetName('PNG');
+    const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
+    return collectExportError(doc.export(file, opts, FileExportArea.createForCurrentSpread(), size));
+  } finally {
+    setVisible(hidden, true);
+  }
 }
 
 const sanitize = (s) => s.replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'layer';
@@ -488,7 +566,7 @@ function main() {
   screen.w = doc.widthPixels;
   screen.h = doc.heightPixels;
 
-  const title = sanitize(doc.title || 'Screen');
+  const title = sanitize(CONFIG.screenName || doc.title || 'Screen');
   const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + title;
   const assets = dir + '/' + title + '_assets~';
   // start from an empty assets folder so renamed runs do not leave stale sprites behind
@@ -506,14 +584,16 @@ function main() {
   let index = 0;
   for (const r of runsToBake) {
     for (const n of r.nodes) collectBakedFonts(n);
-    const rect = snappedRect(r.nodes);
+    let rect = snappedRect(r.nodes);
     if (!rect) {
       warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
       r.entry.skip = true;
       continue;
     }
     const file = `${String(++index).padStart(3, '0')}_${sanitize(r.entry.name)}.png`;
-    const error = exportNodes(doc, r.nodes, assets + '/' + file, rect);
+    const spreadRender = needsSpreadRender(r.nodes);
+    const error = spreadRender ? exportNodesAsSpread(doc, spread, r.nodes, assets + '/' + file) : exportNodes(doc, r.nodes, assets + '/' + file, rect);
+    if (spreadRender) rect = { x: 0, y: 0, w: screen.w, h: screen.h };
     if (error) warn(r.nodes[0], 'export failed: ' + error, 'error');
     Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale });
   }

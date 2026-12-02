@@ -19,7 +19,7 @@ namespace AffinityUIExporter.Editor
     /// Affinity document size.
     /// Baked sprites are read from the sibling "&lt;name&gt;_assets~" folder and stored as sub-assets.
     /// </summary>
-    [ScriptedImporter(6, "affui")]
+    [ScriptedImporter(7, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -330,7 +330,10 @@ namespace AffinityUIExporter.Editor
                 if (face.capLine > 0f && lift > 0f) tmp.margin = new Vector4(0f, -lift, 0f, 0f);
             }
 
-            tmp.text = BuildRichText(runs, baseSize, tracking);
+            var families = runs.Select(r => J.Str(J.Obj(r, "font"), "family")).Where(x => x != null).Distinct().ToList();
+            if (families.Count > 1)
+                _ctx.LogImportWarning($"Text '{J.Str(e, "name")}' mixes font families ({string.Join(", ", families)}); TextMeshPro draws it with {family}.");
+            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first));
 
             var effects = J.Arr(e, "effects");
             Material textMaterial = null;
@@ -340,7 +343,35 @@ namespace AffinityUIExporter.Editor
             return rt;
         }
 
-        private static string BuildRichText(List<object> runs, float baseSize, float baseTracking)
+        /// <summary>Font weight of a run (100-900): exported by the exporter, or guessed from the PostScript name.</summary>
+        internal static int RunWeight(object run)
+        {
+            var font = J.Obj(run, "font");
+            int weight = Mathf.RoundToInt(J.Num(font, "weight", 0f));
+            if (weight >= 100) return Mathf.Clamp(weight / 100 * 100, 100, 900);
+            string ps = (J.Str(font, "ps") ?? "").ToLowerInvariant();
+            if (ps.Contains("thin") || ps.Contains("hairline")) return 100;
+            if (ps.Contains("extralight") || ps.Contains("ultralight")) return 200;
+            if (ps.Contains("semibold") || ps.Contains("demibold")) return 600;
+            if (ps.Contains("extrabold") || ps.Contains("ultrabold")) return 800;
+            if (ps.Contains("black") || ps.Contains("heavy")) return 900;
+            if (ps.Contains("light")) return 300;
+            if (ps.Contains("medium")) return 500;
+            if (ps.Contains("bold")) return 700;
+            return 400;
+        }
+
+        internal static bool RunItalic(object run)
+        {
+            var font = J.Obj(run, "font");
+            if (J.Has(font, "italic")) return J.Str(font, "italic") == "True";
+            string ps = (J.Str(font, "ps") ?? "").ToLowerInvariant();
+            return ps.Contains("italic") || ps.Contains("oblique");
+        }
+
+        // Runs become rich text. Weight / italic changes inside a text use <font-weight> / <i>: TextMeshPro takes the
+        // matching typeface from the font asset's weight table (see AffuiFontTools.LinkFontFamilies) or synthesises it.
+        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false)
         {
             var sb = new StringBuilder();
             foreach (var run in runs)
@@ -352,12 +383,19 @@ namespace AffinityUIExporter.Editor
                 float tracking = J.Num(run, "tracking", baseTracking);
                 bool sizeTag = Mathf.Abs(size - baseSize) > 0.05f;
                 bool spaceTag = Mathf.Abs(tracking - baseTracking) > 0.001f;
+                int weight = RunWeight(run);
+                bool weightTag = weight != baseWeight;
+                bool italicTag = RunItalic(run) && !baseItalic;
                 if (colour != null) sb.Append("<color=").Append(colour).Append('>');
+                if (weightTag) sb.Append("<font-weight=").Append(weight).Append('>');
+                if (italicTag) sb.Append("<i>");
                 if (sizeTag) sb.Append("<size=").Append(size.ToString("0.##", CultureInfo.InvariantCulture)).Append('>');
                 if (spaceTag) sb.Append("<cspace=").Append((tracking - baseTracking).ToString("0.###", CultureInfo.InvariantCulture)).Append("em>");
                 sb.Append("<noparse>").Append(text.Replace("</noparse>", "</ noparse>")).Append("</noparse>");
                 if (spaceTag) sb.Append("</cspace>");
                 if (sizeTag) sb.Append("</size>");
+                if (italicTag) sb.Append("</i>");
+                if (weightTag) sb.Append("</font-weight>");
                 if (colour != null) sb.Append("</color>");
             }
             return sb.ToString();

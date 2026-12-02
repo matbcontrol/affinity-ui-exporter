@@ -1,0 +1,359 @@
+{
+ "format": "affui",
+ "version": 1,
+ "generator": "Unity UI Exporter for Affinity 0.1.0",
+ "exportedAt": "2026-12-02T10:38:32.623Z",
+ "source": {
+  "title": "<Untitled>",
+  "path": ""
+ },
+ "screen": {
+  "name": "DemoScreen",
+  "width": 1920,
+  "height": 1080,
+  "bakeScale": 1
+ },
+ "assetsFolder": "DemoScreen_assets~",
+ "preview": "_preview.png",
+ "mocks": [
+  {
+   "name": "Reference",
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 1920,
+    "h": 1080
+   },
+   "image": "_mock_01_Reference.png",
+   "scale": 1
+  }
+ ],
+ "fonts": [
+  {
+   "ps": "Roboto-Bold",
+   "family": "Roboto",
+   "live": 3,
+   "baked": 1,
+   "installed": true
+  },
+  {
+   "ps": "Roboto-Regular",
+   "family": "Roboto",
+   "live": 2,
+   "baked": 2,
+   "installed": true
+  }
+ ],
+ "root": [
+  {
+   "kind": "bake",
+   "id": "u2a3761026773",
+   "name": "Background + Light + Panel + Sheen",
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 1920,
+    "h": 1080
+   },
+   "image": "001_Background_Light_Panel_Sheen.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Background",
+    "/Light",
+    "/Panel",
+    "/Sheen"
+   ],
+   "scale": 1
+  },
+  {
+   "kind": "bake",
+   "id": "u229e820050d6",
+   "name": "Panel shade",
+   "rect": {
+    "x": 440,
+    "y": 740,
+    "w": 1040,
+    "h": 200
+   },
+   "image": "002_Panel_shade.png",
+   "blend": "Multiply",
+   "opacity": 1,
+   "sources": [
+    "/Panel shade"
+   ],
+   "scale": 1
+  },
+  {
+   "kind": "text",
+   "id": "u15f910cfa4dd",
+   "name": "Title",
+   "rect": {
+    "x": 681.1552734375,
+    "y": 189.4609375,
+    "w": 557.607421875,
+    "h": 61.359375
+   },
+   "textKind": "art",
+   "text": "DEMO SCREEN",
+   "runs": [
+    {
+     "text": "DEMO SCREEN",
+     "font": {
+      "ps": "Roboto-Bold",
+      "family": "Roboto",
+      "weight": 700,
+      "italic": false
+     },
+     "size": 84,
+     "tracking": 0,
+     "colour": "#fff4d6ff"
+    }
+   ],
+   "align": "Centre",
+   "leading": {
+    "type": "RelativeToIdeal",
+    "relative": 1,
+    "absolute": 0,
+    "modern": true
+   },
+   "paragraphSpacing": {
+    "before": 0,
+    "after": 0
+   },
+   "opacity": 1,
+   "blend": "Normal",
+   "effects": [
+    {
+     "type": "OuterShadow",
+     "opacity": 0.7,
+     "blend": "Multiply",
+     "radius": 12,
+     "intensity": 0,
+     "angle": 1.5707963267948966,
+     "offset": 6,
+     "colour": "#000000ff"
+    }
+   ]
+  },
+  {
+   "kind": "bake",
+   "id": "u5d0a4fd8542b",
+   "name": "Title spark",
+   "rect": {
+    "x": 1122,
+    "y": 142,
+    "w": 276,
+    "h": 146
+   },
+   "image": "003_Title_spark.png",
+   "blend": "Add",
+   "opacity": 1,
+   "sources": [
+    "/Title spark"
+   ],
+   "scale": 1
+  },
+  {
+   "kind": "bake",
+   "id": "ub5c65b7973e2",
+   "name": "Subtitle",
+   "rect": {
+    "x": 768,
+    "y": 349,
+    "w": 385,
+    "h": 40
+   },
+   "image": "004_Subtitle.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Subtitle"
+   ],
+   "scale": 1
+  },
+  {
+   "kind": "text",
+   "id": "ueed25e5131ff",
+   "name": "Body",
+   "rect": {
+    "x": 520,
+    "y": 430,
+    "w": 880,
+    "h": 240
+   },
+   "textKind": "frame",
+   "text": "Text stays live in Unity: TextMeshPro with the same font, size, colours and spacing.\nDecoration is baked by Affinity itself, so effects and blend modes match.",
+   "runs": [
+    {
+     "text": "Text stays ",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 32,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    },
+    {
+     "text": "live",
+     "font": {
+      "ps": "Roboto-Bold",
+      "family": "Roboto",
+      "weight": 700,
+      "italic": false
+     },
+     "size": 32,
+     "tracking": 0,
+     "colour": "#ffaa46ff"
+    },
+    {
+     "text": " in Unity: TextMeshPro with the same font, size, colours and spacing.\nDecoration is baked by Affinity itself, so effects and blend modes match.",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 32,
+     "tracking": 0,
+     "colour": "#d2d4e6ff"
+    }
+   ],
+   "align": "Left",
+   "leading": {
+    "type": "RelativeToIdeal",
+    "relative": 1,
+    "absolute": 0,
+    "modern": true
+   },
+   "paragraphSpacing": {
+    "before": 0,
+    "after": 14
+   },
+   "opacity": 1,
+   "blend": "Normal",
+   "effects": []
+  },
+  {
+   "kind": "group",
+   "id": "u1fd253811226",
+   "name": "Button",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "u79d8e2e8f0c7",
+     "name": "Button background",
+     "rect": {
+      "x": 770,
+      "y": 784,
+      "w": 380,
+      "h": 116
+     },
+     "image": "005_Button_background.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Button/Button background"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "text",
+     "id": "u4b962985dd95",
+     "name": "Button label",
+     "rect": {
+      "x": 909.6943359375,
+      "y": 822.71875,
+      "w": 103.33984375,
+      "h": 31.28125
+     },
+     "textKind": "art",
+     "text": "PLAY",
+     "runs": [
+      {
+       "text": "PLAY",
+       "font": {
+        "ps": "Roboto-Bold",
+        "family": "Roboto",
+        "weight": 700,
+        "italic": false
+       },
+       "size": 44,
+       "tracking": 0,
+       "colour": "#ffffffff"
+      }
+     ],
+     "align": "Centre",
+     "leading": {
+      "type": "RelativeToIdeal",
+      "relative": 1,
+      "absolute": 0,
+      "modern": true
+     },
+     "paragraphSpacing": {
+      "before": 0,
+      "after": 0
+     },
+     "opacity": 1,
+     "blend": "Normal",
+     "effects": [
+      {
+       "type": "Outline",
+       "opacity": 1,
+       "blend": "Normal",
+       "radius": 3,
+       "colour": "#78320aff",
+       "alignment": "Outside"
+      }
+     ]
+    }
+   ],
+   "rect": {
+    "x": 770,
+    "y": 784,
+    "w": 380,
+    "h": 116
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "u16ddff01e505",
+   "name": "Badge + Footer",
+   "rect": {
+    "x": 1316,
+    "y": 226,
+    "w": 484,
+    "h": 789
+   },
+   "image": "006_Badge_Footer.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/Badge",
+    "/Footer [bake]"
+   ],
+   "scale": 1
+  }
+ ],
+ "report": [
+  {
+   "level": "info",
+   "layer": "/Sheen",
+   "message": "blend Overlay baked together with the decoration below it (3 run(s))"
+  },
+  {
+   "level": "info",
+   "layer": "/Subtitle",
+   "message": "text baked to keep its look (GradientOverlay); tag the layer [live] if code must change it"
+  },
+  {
+   "level": "warning",
+   "layer": "/Badge",
+   "message": "group has layer effects; baked whole, so text inside is baked too: Badge label"
+  }
+ ]
+}

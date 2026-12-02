@@ -19,5 +19,12 @@
   },
   "dependencies": {
     "com.unity.ugui": "2.0.0"
-  }
+  },
+  "samples": [
+    {
+      "displayName": "Demo Screen",
+      "description": "An .affui export of the demo document created by affinity/samples/create-demo-screen.js: live text, baked decoration, Add / Multiply / Overlay blends, a button group and a mock-up reference.",
+      "path": "Samples~/DemoScreen"
+    }
+  ]
 }
