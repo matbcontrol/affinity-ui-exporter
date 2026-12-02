@@ -147,6 +147,9 @@ namespace AffinityUIExporter.Editor
         public static float Num(object o, string key, float fallback = 0f) =>
             (o as Dictionary<string, object>) != null && ((Dictionary<string, object>)o).TryGetValue(key, out var v) && v is double d ? (float)d : fallback;
 
+        public static bool Bool(object o, string key) =>
+            o is Dictionary<string, object> d && d.TryGetValue(key, out var v) && v is bool b && b;
+
         public static bool Has(object o, string key) =>
             (o as Dictionary<string, object>) != null && ((Dictionary<string, object>)o).ContainsKey(key) && ((Dictionary<string, object>)o)[key] != null;
     }

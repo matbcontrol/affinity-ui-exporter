@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T12:03:05.429Z",
+ "exportedAt": "2026-12-02T21:45:48.907Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -12,7 +12,8 @@
   "name": "DemoPopup",
   "width": 960,
   "height": 600,
-  "bakeScale": 1
+  "bakeScale": 1,
+  "fill": false
  },
  "assetsFolder": "DemoPopup_assets~",
  "preview": "_preview.png",
@@ -43,7 +44,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "u891915943250",
+   "id": "u12012f8af760",
    "name": "DemoPopup background",
    "rect": {
     "x": 0,
@@ -61,7 +62,7 @@
   },
   {
    "kind": "bake",
-   "id": "ub8de2a07a733",
+   "id": "u11ab0fe9b105",
    "name": "Popup panel",
    "rect": {
     "x": 50,
@@ -79,7 +80,7 @@
   },
   {
    "kind": "text",
-   "id": "u12dd761a4d60",
+   "id": "udfdfd8fe4a47",
    "name": "Popup title",
    "rect": {
     "x": 358.88671875,
@@ -120,7 +121,7 @@
   },
   {
    "kind": "text",
-   "id": "u65167a751989",
+   "id": "u4ba89dbc18a9",
    "name": "Popup body",
    "rect": {
     "x": 160,
@@ -233,13 +234,13 @@
   },
   {
    "kind": "group",
-   "id": "ub2c6fd9ccf5b",
+   "id": "u274712e8f3d8",
    "name": "OK button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "ua30441bdda6c",
+     "id": "u53e15b0edebe",
      "name": "OK button background",
      "rect": {
       "x": 360,
@@ -257,7 +258,7 @@
     },
     {
      "kind": "text",
-     "id": "uf4c6cf1b1eef",
+     "id": "ubf92e465a784",
      "name": "OK button label",
      "rect": {
       "x": 455.17578125,

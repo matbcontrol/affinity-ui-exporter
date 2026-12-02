@@ -21,7 +21,8 @@
 //   * writes a persistent id into every exported layer as the tag "unity.id" (one undo step).
 //     THE DOCUMENT BECOMES MODIFIED: save it so the ids survive.
 //
-// Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text).
+// Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text), [anchor:top-right],
+// [stretch], [stretch:x], [stretch:y] how the element follows its parent when the screen has another size.
 //
 // Never saves or closes the document and never edits geometry; layers hidden for a moment during an export are shown
 // again, and the selection is restored.
@@ -56,6 +57,7 @@ const CONFIG = {
   idKey: 'unity.id',
   autoMockCoverage: 0.9, // bottom-level rasters covering >= 90% of the screen are mock backgrounds
   exportPreview: true,
+  autoAnchors: true, // infer anchors from the layout; false = only [anchor:...] / [stretch] tags, the rest top-left
 };
 
 // options passed by the caller (tools/affinity-mcp.mjs run --set key=value) override the defaults above
@@ -387,8 +389,259 @@ function groupIsSplittable(node) {
 
 // ---------------------------------------------------------------- walk
 
+// ---------------------------------------------------------------- anchors
+
+// <anchors> Pure layout rules without SDK calls, tested by tools/test-anchors.mjs.
+// Boxes are { x, y, w, h } relative to their container of size W x H. Anchors per axis: start, center, end, stretch.
+const ANCHOR_EDGE = 0.1; // closer to an edge than this part of the container: the box belongs to that edge
+const ANCHOR_BLEED = 0.01; // reaches both edges within this: the box fills the axis
+const ANCHOR_NEAR = 0.025; // boxes closer than this part of the shorter side belong together (an icon and its number)
+const ANCHOR_WIDE = 0.8; // boxes larger than this belong to no edge; container groups of this size can stretch
+
+const fillsAxis = (lo, size, total) => lo <= ANCHOR_BLEED * total && lo + size >= (1 - ANCHOR_BLEED) * total;
+const fillsBoth = (b, W, H) => fillsAxis(b.x, b.w, W) && fillsAxis(b.y, b.h, H);
+
+function edgeOf(lo, size, total) {
+  if (size >= ANCHOR_WIDE * total) return null;
+  const before = lo / total, after = (total - lo - size) / total;
+  if (before <= ANCHOR_EDGE && after > 2 * before) return 'start';
+  if (after <= ANCHOR_EDGE && before > 2 * after) return 'end';
+  return null;
+}
+
+function thirdOf(lo, size, total) {
+  const c = (lo + size / 2) / total;
+  return c < 1 / 3 ? 'start' : c > 2 / 3 ? 'end' : 'center';
+}
+
+// An element at an edge also follows the nearest side on the other axis (a coin counter in the top bar stays left);
+// an element away from all edges belongs to the composition in the middle of the screen.
+function inferAnchor(b, W, H) {
+  const x = edgeOf(b.x, b.w, W), y = edgeOf(b.y, b.h, H);
+  return {
+    x: x || (y && b.w < ANCHOR_WIDE * W ? thirdOf(b.x, b.w, W) : 'center'),
+    y: y || (x && b.h < ANCHOR_WIDE * H ? thirdOf(b.y, b.h, H) : 'center'),
+  };
+}
+
+function unionBox(boxes) {
+  const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
+  return { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y };
+}
+
+// groups of indices whose boxes overlap or nearly touch, directly or through others, in order of their first member
+function clusters(boxes, gap) {
+  const near = (a, b) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+  const group = boxes.map((_, i) => i);
+  const find = (i) => { while (group[i] !== i) i = group[i]; return i; };
+  for (let i = 0; i < boxes.length; i++) for (let j = 0; j < i; j++) if (near(boxes[i], boxes[j])) {
+    const a = find(i), b = find(j);
+    group[Math.max(a, b)] = Math.min(a, b);
+  }
+  const out = new Map();
+  boxes.forEach((_, i) => { const r = find(i); if (!out.has(r)) out.set(r, []); out.get(r).push(i); });
+  return [...out.values()];
+}
+
+// [anchor:top-right] / [stretch] / [stretch:x] -> { x?, y? }, or null without such tags
+function parseAnchorTags(tags) {
+  const a = {};
+  if (tags.anchor !== undefined) {
+    const words = String(tags.anchor).toLowerCase().split(/[^a-z]+/);
+    const pick = (map) => { const w = words.find((k) => map[k]); return w && map[w]; };
+    a.x = pick({ left: 'start', right: 'end' }) || 'center';
+    a.y = pick({ top: 'start', bottom: 'end' }) || 'center';
+  }
+  if (tags.stretch !== undefined) {
+    const axes = tags.stretch === true ? 'xy' : String(tags.stretch).toLowerCase();
+    if (axes.includes('x')) a.x = 'stretch';
+    if (axes.includes('y')) a.y = 'stretch';
+  }
+  return a.x || a.y ? a : null;
+}
+
+const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const BOTH_AXES = { x: true, y: true };
+
+// Anchors { x, y } of the elements of a container. items: {
+//   box, tag,
+//   stretch: { x, y }  a container group that changes its size (see groupResizes),
+//   pieces: [boxes]    what such a group really covers, instead of its mostly empty box,
+//   soft: true         light or shadow (Add, Multiply, ...): follows what it lies on and ties nothing together }
+// Neighbours share an anchor, so a badge stays on its panel and a row of cards keeps its spacing. What fills an axis (a
+// background, a full-width bar) ties nothing together on it. A tag also moves the untagged neighbours.
+// resizes: the axes on which the container itself can change its size; nothing is inferred on the others.
+function assignAnchors(items, W, H, auto = true, resizes = BOTH_AXES) {
+  const gap = auto ? ANCHOR_NEAR * Math.min(W, H) : 0;
+  const piecesOf = (it) => it.pieces || [it.box];
+  const axisAnchors = (axis, size, total) => {
+    const tagged = (it) => (it.tag && it.tag[axis]) || null;
+    if (!resizes[axis]) return items.map((it) => tagged(it) || 'start');
+    const fills = items.map((it) => tagged(it) === 'stretch' || fillsAxis(it.box[axis], it.box[size], total) || !!(it.stretch && it.stretch[axis]));
+    const result = items.map((it) => tagged(it) || (auto ? 'stretch' : 'start'));
+
+    const solid = items.map((_, i) => i).filter((i) => !fills[i] && !items[i].soft);
+    const pieces = solid.flatMap((i) => piecesOf(items[i]).map((box) => ({ i, box })));
+    const placed = [];
+    const merged = new Map(); // item -> cluster, as the pieces of one item always belong together
+    for (const c of clusters(pieces.map((p) => p.box), gap)) {
+      const members = new Set(c.map((k) => pieces[k].i));
+      for (const i of [...members]) for (const j of merged.get(i) || []) members.add(j);
+      for (const i of members) merged.set(i, members);
+    }
+    for (const members of new Set(merged.values())) {
+      const anchor = [...members].map((i) => tagged(items[i])).find(Boolean) ||
+        (auto ? inferAnchor(unionBox([...members].map((i) => items[i].box)), W, H)[axis] : 'start');
+      for (const i of members) {
+        result[i] = tagged(items[i]) || anchor;
+        placed.push(...piecesOf(items[i]).map((box) => ({ box, anchor: result[i] })));
+      }
+    }
+
+    items.forEach((it, i) => {
+      if (!it.soft || fills[i] || tagged(it)) return;
+      const under = placed.map((p) => ({ anchor: p.anchor, area: overlapArea(p.box, it.box) })).filter((p) => p.area > 0).sort((p, q) => q.area - p.area)[0];
+      result[i] = under ? under.anchor : auto ? inferAnchor(it.box, W, H)[axis] : 'start';
+    });
+    return result;
+  };
+  const xs = axisAnchors('x', 'w', W), ys = axisAnchors('y', 'h', H);
+  return items.map((_, i) => ({ x: xs[i], y: ys[i] }));
+}
+
+// Splits consecutive decoration (in z-order) into sprites that can move apart on a screen of another size: one per anchor.
+// The picture does not change: overlapping layers keep their order, and a layer that depends on its backdrop
+// (items[i].dependent, Overlay-like blends) stays in one sprite with what is below it. Returns lists of indices.
+function splitByAnchor(items, W, H, auto = true, resizes = BOTH_AXES) {
+  const boxOf = (list) => unionBox(list.map((i) => items[i].box));
+  const full = items.map((it) => auto && resizes.x && resizes.y && fillsBoth(it.box, W, H));
+  const isMixed = (list) => list.some((i) => full[i]) && !list.every((i) => full[i]);
+
+  // units: layers that cannot be separated
+  const all = items.map((_, i) => i);
+  const head = all.slice(0, items.reduce((r, it, i) => (it.dependent ? i + 1 : r), 0));
+  const background = head.filter((i) => full[i]).pop();
+  const above = background === undefined ? head : head.filter((i) => i > background);
+  const glued = background === undefined ? [] : [head.filter((i) => i <= background)];
+  const units = all.slice(head.length).map((i) => [i]);
+  for (const cluster of clusters(above.map((i) => items[i].box), 0)) {
+    const members = cluster.map((k) => above[k]);
+    if (!members.some((i) => items[i].dependent)) units.push(...members.map((i) => [i]));
+    else if (glued.length) glued[0].push(...members);
+    else units.push(members);
+  }
+  units.sort((a, b) => a[0] - b[0]);
+  units.unshift(...glued); // whatever is not part of the sprite with the background lies above it
+
+  const middle = { x: 'center', y: 'center' };
+  const unitItems = units.map((u) => ({ box: boxOf(u), tag: isMixed(u) ? middle : u.map((i) => items[i].tag).find(Boolean) || null }));
+  const pinned = units.filter(isMixed).flat().filter((i) => !full[i] && !items[i].soft).map((i) => ({ box: items[i].box, tag: middle }));
+  const anchors = assignAnchors(unitItems.concat(pinned), W, H, auto, resizes);
+
+  const parts = []; // { key, members, boxes }
+  units.forEach((u, k) => {
+    const box = unitItems[k].box;
+    const key = (u.some((i) => full[i]) ? (isMixed(u) ? 'mixed ' : 'background ') : '') + anchors[k].x + '/' + anchors[k].y;
+    // join the topmost sprite of the same anchor, unless something between them overlaps this layer
+    let p = parts.length - 1;
+    while (p >= 0 && parts[p].key !== key && clusters([box, ...parts[p].boxes], 0)[0].length === 1) p--;
+    if (p < 0 || parts[p].key !== key) parts.push({ key, members: [...u], boxes: [box] });
+    else { parts[p].members.push(...u); parts[p].boxes.push(box); }
+  });
+  return parts.map((p) => p.members.sort((a, b) => a - b));
+}
+
+// A container group spreads its content over the screen (a HUD) when there is a hole inside: boxes = its layers.
+// Windows (a background covers them) and rows of cards have none and stay one piece.
+function hasHole(boxes, box) {
+  const hole = (axis, size) => {
+    let end = box[axis], widest = 0;
+    for (const b of [...boxes].sort((p, q) => p[axis] - q[axis])) {
+      widest = Math.max(widest, b[axis] - end);
+      end = Math.max(end, b[axis] + b[size]);
+    }
+    return widest >= 0.15 * box[size];
+  };
+  return hole('x', 'w') || hole('y', 'h');
+}
+// </anchors>
+
+const ANCHOR_NAMES = { x: { start: 'left', center: 'center', end: 'right', stretch: 'stretch' }, y: { start: 'top', center: 'middle', end: 'bottom', stretch: 'stretch' } };
+const tagOfNodes = (nodes) => nodes.map((n) => parseAnchorTags(tagsOf(n))).find(Boolean) || null;
+
+// visible box of nodes relative to `area` (spread coordinates), clipped to it: glows may reach outside the screen
+function boxIn(area, nodes) {
+  const boxes = nodes.map(exactBox).filter(Boolean).map((b) => {
+    const x = Math.max(0, b.x - area.x), y = Math.max(0, b.y - area.y);
+    return { x, y, w: Math.max(1, Math.min(area.width, b.x - area.x + b.width) - x), h: Math.max(1, Math.min(area.height, b.y - area.y + b.height) - y) };
+  });
+  return boxes.length ? unionBox(boxes) : { x: 0, y: 0, w: 1, h: 1 };
+}
+
+const screenAreaBox = () => ({ x: screen.x, y: screen.y, width: screen.w, height: screen.h, resizes: BOTH_AXES });
+// popups and widgets keep their size: only tags anchor their content
+const autoAnchors = () => CONFIG.autoAnchors && screen.fill;
+
+// Container groups that change their size with the screen: entry id -> { x, y, pieces }. HUD groups spread their content
+// over the screen, others only fill one of its axes (a bar with its background). Their children are anchored inside them.
+const resizingGroups = new Map();
+// area: box of the parent with resizes: { x, y }
+function groupResizes(group, id, area) {
+  const r = boxIn(area, [group]);
+  const tag = parseAnchorTags(tagsOf(group));
+  let x, y, pieces = null;
+  if (tag || !autoAnchors()) {
+    x = !!tag && tag.x === 'stretch';
+    y = !!tag && tag.y === 'stretch';
+  } else {
+    const leaves = [];
+    (function collect(n) {
+      for (const c of children(n)) {
+        if (safe(() => c.isVisible, true) === false) continue;
+        if (isGroup(c)) collect(c); else if (exactBox(c)) leaves.push(boxIn(area, [c]));
+      }
+    })(group);
+    const hud = hasHole(leaves, r);
+    if (hud) pieces = leaves;
+    x = fillsAxis(r.x, r.w, area.width) || (hud && r.w >= ANCHOR_WIDE * area.width);
+    y = fillsAxis(r.y, r.h, area.height) || (hud && r.h >= ANCHOR_WIDE * area.height);
+  }
+  const resizes = { x: x && area.resizes.x, y: y && area.resizes.y };
+  if (!resizes.x && !resizes.y) return null;
+  resizingGroups.set(id, { x: resizes.x, y: resizes.y, pieces });
+  return resizes;
+}
+
+// writes "anchor" into the entries of a container; box = where the container lies on the screen
+function anchorEntries(entries, box, resizes) {
+  const local = (b) => ({ x: b.x - box.x, y: b.y - box.y, w: b.w, h: b.h });
+  const runOf = (e) => runsToBake.find((r) => r.entry === e);
+  const fixed = { x: 'center', y: 'center' };
+  const items = entries.map((e) => {
+    const run = e.kind === 'bake' ? runOf(e) : null;
+    const stretch = e.kind === 'group' ? resizingGroups.get(e.id) : null;
+    return {
+      box: local(e.box),
+      tag: run && run.fixedBoxes ? fixed : tagOfNodes(run ? run.nodes : entryNodes.get(e) || []),
+      stretch,
+      pieces: stretch && stretch.pieces, // relative to the parent, like box
+      soft: e.kind === 'bake' && e.blend !== 'Normal',
+    };
+  });
+  // layers baked together with a background stay in the middle, and so does everything on top of them
+  const pinned = entries.flatMap((e) => (e.kind === 'bake' && runOf(e) && runOf(e).fixedBoxes) || []).map((b) => ({ box: local(b), tag: fixed }));
+  const anchors = assignAnchors(items.concat(pinned), box.w, box.h, autoAnchors(), resizes);
+  entries.forEach((e, i) => {
+    const a = anchors[i];
+    if (a.x !== 'start' || a.y !== 'start') e.anchor = { x: ANCHOR_NAMES.x[a.x], y: ANCHOR_NAMES.y[a.y] };
+    // a background keeps its proportions and covers the screen, unless the designer asks for stretching
+    if (e.kind === 'bake' && a.x === 'stretch' && a.y === 'stretch' && !items[i].tag) e.anchor.cover = true;
+    if (e.kind === 'group' && (a.x === 'stretch' || a.y === 'stretch')) anchorEntries(e.children, e.box, { x: a.x === 'stretch', y: a.y === 'stretch' });
+  });
+}
+
 // state of the screen being exported (the spread, or one artboard)
-const screen = { w: 0, h: 0, x: 0, y: 0, root: null, artboard: null };
+const screen = { w: 0, h: 0, x: 0, y: 0, root: null, artboard: null, fill: true };
 let runsToBake = []; // { entry, nodes }
 let entryNodes = new Map(); // emitted entry -> Affinity nodes it was made from (for overlap checks)
 let mocks = [];
@@ -405,15 +658,37 @@ function beginScreen(root, artboard, box) {
 // export area of the current screen
 const screenArea = () => (screen.artboard ? FileExportArea.createForArtboard(screen.artboard.artboardInterface) : FileExportArea.createForCurrentSpread());
 
-function walkContainer(container, out, depth, isScreenRoot) {
+// area: box of the container when it can change its size (the screen or a resizing group), with resizes: { x, y }; or null
+function walkContainer(container, out, depth, isScreenRoot, area) {
   let run = null;
-  const makeBake = (nodes, blend) => {
-    const entry = { kind: 'bake', id: idFor(nodes[0]), name: nodes.map(cleanName).join(' + ').slice(0, 80), rect: null, image: null, blend: blend || 'Normal', opacity: 1, sources: nodes.map(pathOf) };
+  const makeBake = (nodes, blend, idNode = nodes[0]) => {
+    const entry = { kind: 'bake', id: idFor(idNode), name: nodes.map(cleanName).join(' + ').slice(0, 80), rect: null, image: null, blend: blend || 'Normal', opacity: 1, sources: nodes.map(pathOf) };
     runsToBake.push({ entry, nodes });
     return entry;
   };
+  // one sprite per place of the screen the layers belong to
+  const makeBakes = (nodes, blend) => {
+    if (!area || nodes.length < 2) return [makeBake(nodes, blend)];
+    const items = nodes.map((n) => ({ box: boxIn(area, [n]), tag: parseAnchorTags(tagsOf(n)), dependent: needsSpreadRender([n]), soft: blendOf(n) !== 'Normal' }));
+    return splitByAnchor(items, area.width, area.height, autoAnchors(), area.resizes).flatMap((part) => {
+      const isFull = (i) => autoAnchors() && area.resizes.x && area.resizes.y && fillsBoth(items[i].box, area.width, area.height);
+      const backgrounds = part.filter(isFull).map((i) => nodes[i]), others = part.filter((i) => !isFull(i)).map((i) => nodes[i]);
+      const content = others.filter((n) => blendOf(n) === 'Normal'); // light and shadow alone belong to the background
+      if (!backgrounds.length || !content.length) return [makeBake(part.map((i) => nodes[i]), blend)];
+      // A background that cannot be separated from what lies on it: the sprite keeps its place in the middle, and the
+      // background alone goes below it to cover what a wider or taller screen shows around the sprite.
+      const underlay = makeBake(backgrounds);
+      const mixed = makeBake(part.map((i) => nodes[i]), blend, content[0]);
+      const [underlayRun, mixedRun] = runsToBake.slice(-2);
+      mixedRun.fixedBoxes = content.map((n) => boxIn(screenAreaBox(), [n]));
+      mixedRun.underlay = underlayRun;
+      underlayRun.wholeScreen = true; // same pixels as the sprite above, so the importer can compare them
+      warn(content[0], 'baked together with the background because of a blend mode like Overlay, so it stays in the middle on screens of other proportions', 'info');
+      return [underlay, mixed];
+    });
+  };
   const flush = () => {
-    if (run && run.nodes.length) out.push(makeBake(run.nodes, run.blend));
+    if (run && run.nodes.length) out.push(...makeBakes(run.nodes, run.blend));
     run = null;
   };
 
@@ -452,7 +727,9 @@ function walkContainer(container, out, depth, isScreenRoot) {
       if (!blockers.length) {
         flush();
         const group = { kind: 'group', id: idFor(node), name: cleanName(node), opacity: safe(() => node.globalOpacity, 1), children: [] };
-        walkContainer(node, group.children, depth + 1, false);
+        const box = area && exactBox(node);
+        const resizes = box && groupResizes(node, group.id, area);
+        walkContainer(node, group.children, depth + 1, false, resizes ? { x: box.x, y: box.y, width: box.width, height: box.height, resizes } : null);
         entryNodes.set(group, [node]);
         out.push(group);
         continue;
@@ -485,7 +762,7 @@ function walkContainer(container, out, depth, isScreenRoot) {
         for (const e of absorbed) {
           const i = runsToBake.findIndex((r) => r.entry === e);
           if (i >= 0) {
-            nodes.push(...runsToBake[i].nodes);
+            nodes.push(...runsToBake[i].nodes.filter((n) => !nodes.includes(n)));
             runsToBake.splice(i, 1);
           }
         }
@@ -500,7 +777,7 @@ function walkContainer(container, out, depth, isScreenRoot) {
           const names = between.map((e) => e.name).join(', ');
           if (overlaps(between)) warn(node, `blend ${blend} baked with the decoration below it, so it is drawn below ${names}, which it overlaps`);
           else warn(node, `blend ${blend} baked with the decoration below ${names} (no overlap)`, 'info');
-          out.splice(chainStart, 0, makeBake(nodes));
+          out.splice(chainStart, 0, ...makeBakes(nodes));
           run = null;
         } else {
           if (overlaps(out)) warn(node, `blend ${blend} overlaps live layers below it; in Unity it does not blend with them, colours will differ there`);
@@ -522,7 +799,9 @@ function walkContainer(container, out, depth, isScreenRoot) {
 function computeGroupRects(entries) {
   for (const e of entries) if (e.kind === 'group') {
     computeGroupRects(e.children);
-    e.rect = unionRects(e.children.map((c) => c.rect));
+    // by content: the rect of a sprite rendered as the whole screen says nothing about its size
+    e.rect = unionRects(e.children.map((c) => c.box || c.rect));
+    e.box = e.rect;
   }
 }
 
@@ -602,10 +881,13 @@ function exportScreenArea(doc, file, checkAlpha) {
   return error;
 }
 
+// the artboard's own fill can be part of a sprite, as the backdrop of an Overlay-like layer
+const hasArtboardFill = (nodes) => !!screen.artboard && nodes.some((n) => String(n.nodeId) === String(screen.artboard.nodeId));
+
 function exportNodesAsSpread(doc, nodes, file) {
   const r = snappedRect(nodes);
   const coversScreen = r && r.x <= 0 && r.y <= 0 && r.x + r.w >= screen.w && r.y + r.h >= screen.h;
-  return withScreenAlone(doc, nodes, false, () => exportScreenArea(doc, file, !coversScreen));
+  return withScreenAlone(doc, nodes, hasArtboardFill(nodes), () => exportScreenArea(doc, file, !coversScreen));
 }
 
 // the artboard's own fill, without its content
@@ -644,7 +926,7 @@ function exportScreen(doc, dir, name) {
     runsToBake.push({ entry, nodes: [screen.artboard], background: true });
     rootChildren.push(entry);
   }
-  walkContainer(screen.root, rootChildren, 0, true);
+  walkContainer(screen.root, rootChildren, 0, true, screenAreaBox());
 
   // bake runs
   let index = 0;
@@ -663,7 +945,7 @@ function exportScreen(doc, dir, name) {
         index--;
         continue;
       }
-      if (needsSpreadRender(r.nodes)) {
+      if (r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes)) {
         error = exportNodesAsSpread(doc, r.nodes, assets + '/' + file);
         rect = { x: 0, y: 0, w: screen.w, h: screen.h };
       } else {
@@ -671,11 +953,23 @@ function exportScreen(doc, dir, name) {
       }
     }
     if (error) warn(r.nodes[0], 'export failed: ' + error, 'error');
-    Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale });
+    if (r.underlay && !error) {
+      if (pngHasAlpha(assets + '/' + file)) {
+        // the sprite is not opaque, so the background below it would show through twice
+        r.underlay.entry.skip = true;
+        safe(() => FileSystemApi.removeAll(assets + '/' + r.underlay.entry.image), null);
+      } else {
+        r.entry.background = r.underlay.entry.image;
+      }
+    }
+    Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale, box: r.background ? rect : boxIn(screenAreaBox(), r.nodes) });
   }
   const prune = (list) => list.filter((e) => !e.skip).map((e) => (e.kind === 'group' ? Object.assign(e, { children: prune(e.children) }) : e));
   const tree = prune(rootChildren);
+  (function textBoxes(list) { for (const e of list) { if (e.kind === 'text') e.box = e.rect; if (e.children) textBoxes(e.children); } })(tree);
   computeGroupRects(tree);
+  anchorEntries(tree, { x: 0, y: 0, w: screen.w, h: screen.h }, BOTH_AXES);
+  (function dropBoxes(list) { for (const e of list) { delete e.box; if (e.children) dropBoxes(e.children); } })(tree);
 
   // mock-ups and preview, for reference only
   const mockEntries = [];
@@ -705,7 +999,7 @@ function exportScreen(doc, dir, name) {
     generator: 'Unity UI Exporter for Affinity 0.1.0',
     exportedAt: new Date().toISOString(),
     source: { title: doc.title, path: doc.path, artboard: screen.artboard ? cleanName(screen.artboard) : null },
-    screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale },
+    screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale, fill: screen.fill },
     assetsFolder: name + '_assets~',
     preview: CONFIG.exportPreview ? '_preview.png' : null,
     mocks: mockEntries,
@@ -776,6 +1070,7 @@ function askSettings(doc, spread, artboards) {
 
   const options = col.addGroup('Options');
   const ids = options.addCheckBox('Store unity.id tags in the layers', saved.writeIds ?? CONFIG.writeIds).setIsFullWidth();
+  const anchors = options.addCheckBox('Anchor elements by their position', saved.autoAnchors ?? CONFIG.autoAnchors).setIsFullWidth();
   const preview = options.addCheckBox('Export a preview image', saved.exportPreview ?? CONFIG.exportPreview).setIsFullWidth();
   col.addGroup('Output').addStaticText('', 'Files go to <export folder>/<name>/. Inside a Unity project\'s Assets folder they import by themselves.').setIsFullWidth();
 
@@ -785,10 +1080,11 @@ function askSettings(doc, spread, artboards) {
   CONFIG.bakeScale = scale.selectedIndex + 1;
   CONFIG.artboards = artboards.length ? boxes.filter(([, box]) => box.value).map(([name]) => name) : null;
   CONFIG.writeIds = ids.value;
+  CONFIG.autoAnchors = anchors.value;
   CONFIG.exportPreview = preview.value;
   // the default folder is not stored: it is a path of this user's machine
   const outputFolder = CONFIG.outputFolder === defaultOutputFolder() ? null : CONFIG.outputFolder;
-  saveSettings(doc, spread, { outputFolder, exportName: CONFIG.exportName, bakeScale: CONFIG.bakeScale, artboards: CONFIG.artboards, writeIds: CONFIG.writeIds, exportPreview: CONFIG.exportPreview });
+  saveSettings(doc, spread, { outputFolder, exportName: CONFIG.exportName, bakeScale: CONFIG.bakeScale, artboards: CONFIG.artboards, writeIds: CONFIG.writeIds, autoAnchors: CONFIG.autoAnchors, exportPreview: CONFIG.exportPreview });
   return true;
 }
 
@@ -831,15 +1127,20 @@ function main() {
   try {
     if (artboards.length) {
       const used = new Set();
+      // artboards of the largest size are full screens; smaller ones are popups and widgets of a fixed size
+      const areaOf = (a) => a.spreadBaseBox.width * a.spreadBaseBox.height;
+      const largest = Math.max(...artboards.map(areaOf));
       for (const a of wanted) {
         let name = sanitize(cleanName(a));
         for (let i = 2; used.has(name); i++) name = sanitize(cleanName(a)) + '_' + i;
         used.add(name);
         beginScreen(a, a, a.spreadBaseBox);
+        screen.fill = areaOf(a) >= 0.8 * largest || tagsOf(a).stretch !== undefined;
         screens.push(exportScreen(doc, dir, name));
       }
     } else {
       beginScreen(spread, null, { x: 0, y: 0, width: doc.widthPixels, height: doc.heightPixels });
+      screen.fill = true;
       screens.push(exportScreen(doc, dir, exportName));
     }
   } finally {

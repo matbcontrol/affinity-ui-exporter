@@ -4,7 +4,8 @@
 // The document exercises the exporter's rules: live text with effects TextMeshPro can reproduce, text that must be
 // baked (gradient overlay), frame text with coloured, bold and italic runs and paragraph spacing, Add / Multiply /
 // Overlay blend modes, a group kept as a container (button with a live label), a group baked whole (badge with an
-// effect), an artboard fill, and [mock] / [bake] layer tags. Its export is the package sample and the fixture of the
+// effect), an artboard fill, elements anchored to the corners and edges of the screen (a HUD group, corner decoration, a
+// line that stretches), and [mock] / [bake] / [stretch:x] layer tags. Its export is the package sample and the fixture of the
 // importer tests.
 //
 // Run inside Affinity 3.3+ (Scripts panel, or `node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js`).
@@ -258,6 +259,27 @@ if (doc) {
 
   step('footer [bake]', () => {
     artText('Footer [bake]', [{ text: 'v0.1 sample', size: 24, colour: rgba(150, 156, 190) }], [W - 120, H - 70], { align: ParagraphAlignXType.Right });
+  });
+
+  step('corner decoration (one sprite per corner)', () => {
+    // next to each other in the layer list, so without anchors they would be one sprite as wide as the screen
+    shape('Corner left', roundedRect(150, 150, 75), [-40, H - 110, 150, 150], solid(rgba(255, 150, 60, 140)));
+    shape('Corner right', roundedRect(150, 150, 75), [W - 110, H - 110, 150, 150], solid(rgba(230, 60, 90, 140)));
+  });
+
+  step('bottom line [stretch:x]', () => {
+    shape('Bottom line [stretch:x]', ShapeRectangle.create(), [160, H - 40, W - 320, 4], solid(rgba(150, 156, 190, 160)));
+  });
+
+  step('HUD (group spread over the screen)', () => {
+    const hud = container('HUD');
+    const coins = add(ContainerNodeDefinition.create('Coins'), hud);
+    shape('Coins background', roundedRect(240, 64, 32), [40, 36, 240, 64], solid(rgba(20, 24, 46, 220)), coins);
+    shape('Coin', ShapeEllipse.create(), [50, 46, 44, 44], solid(rgba(255, 200, 70)), coins);
+    artText('Coins amount', [{ text: '1 250', size: 34, bold: true, colour: rgba(255, 244, 214) }], [112, 80], {}, coins);
+    const menu = add(ContainerNodeDefinition.create('Menu button'), hud);
+    shape('Menu background', roundedRect(64, 64, 20), [W - 104, 36, 64, 64], solid(rgba(20, 24, 46, 220)), menu);
+    for (const y of [54, 66, 78]) shape('Menu line', ShapeRectangle.create(), [W - 88, y, 32, 4], solid(rgba(255, 244, 214)), menu);
   });
 
   // ---------------------------------------------------------------- DemoPopup

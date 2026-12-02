@@ -114,7 +114,14 @@ namespace AffinityUIExporter.Editor
                 if (!src.TryGetComponent(type, out _) && dst.TryGetComponent(type, out var stale))
                     Object.DestroyImmediate(stale);
 
-            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityNode) }))
+            // a background that stopped covering the screen must not be resized any more
+            if (!src.TryGetComponent<AffinityCover>(out _) && dst.TryGetComponent<AffinityCover>(out var staleCover))
+            {
+                Object.DestroyImmediate(staleCover);
+                CopyLayout(src.transform, dst.transform);
+            }
+
+            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityNode) }))
             {
                 bool inDesign = src.TryGetComponent(type, out var s);
                 bool present = dst.TryGetComponent(type, out var d);

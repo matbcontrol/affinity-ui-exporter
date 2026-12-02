@@ -66,6 +66,8 @@ namespace AffinityUIExporter.Editor.Tests
             var shade = Find(root, "Panel shade");                                               // regrouped: into the button group
             root.Remove(shade);
             J.Arr(Find(root, "Button"), "children").Insert(0, shade);
+            Find(root, "Background").Remove("anchor");                                           // covers the screen no more
+            Find(root, "Corner left")["anchor"] = new Dictionary<string, object> { { "x", "stretch" }, { "y", "stretch" }, { "cover", true } };
             File.WriteAllText(_affuiPath, Json(json));
             AssetDatabase.ImportAsset(_affuiPath, ImportAssetOptions.ForceUpdate);
         }
@@ -156,6 +158,18 @@ namespace AffinityUIExporter.Editor.Tests
             Assert.That(variant.GetComponentsInChildren<AffinityNode>(true).Any(n => n.id == _ids["Subtitle"]), Is.False, "removed layer");
             var order = variant.transform.Cast<Transform>().Select(t => t.GetComponent<AffinityNode>()?.id).Where(id => id != null).ToList();
             Assert.That(order.IndexOf(_ids["Title spark"]), Is.LessThan(order.IndexOf(_ids["Title"])), "reordered layers");
+        }
+
+        [Test]
+        public void ChangedAnchors_ReachTheVariant()
+        {
+            var background = Node(Variant, "Background");
+            Assert.That(background.GetComponent<AffinityCover>(), Is.Null);
+            var rt = (RectTransform)background.transform;
+            Assert.That(rt.anchorMin, Is.EqualTo(new Vector2(0, 1)));
+            Assert.That(rt.anchorMax, Is.EqualTo(new Vector2(0, 1)));
+            Assert.That(rt.sizeDelta, Is.EqualTo(new Vector2(1920, 1080)));
+            Assert.That(Node(Variant, "Corner left").GetComponent<AffinityCover>(), Is.Not.Null);
         }
 
         // ------------------------------------------------------------------ helpers
