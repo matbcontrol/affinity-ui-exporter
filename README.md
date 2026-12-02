@@ -31,7 +31,7 @@ Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 |---|---|
 | `affinity/exporter/export-to-unity.js` | the exporter, runs inside Affinity 3.3+ |
 | `affinity/samples/create-demo-screen.js` | creates the demo document used by the package sample and the tests |
-| `unity/com.matbcontrol.affinity-ui-exporter/` | Unity package (UPM): `.affui` importer, shaders, font tools, URP feature, the "Demo Screen" sample and EditMode tests |
+| `unity/com.matbcontrol.affinity-ui-exporter/` | Unity package (UPM): `.affui` importer, shaders, font tools, URP feature, the "Demo Screens" sample and EditMode tests |
 | `unity/harness/` | batchmode test harness: imports a bundle and renders the prefab to PNG |
 | `tools/affinity-mcp.mjs` | client for Affinity's MCP server, runs Affinity scripts from a terminal |
 | `tools/png-*.mjs` | PNG inspection and render comparison |
@@ -50,9 +50,13 @@ node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
 **From Affinity's Scripts panel** (not tested yet): enable **Settings → Scripting → Enable Affinity Scripting** and
 **Access the file system**, add the script to the library and run it with the document open.
 
-The output goes to `Desktop/AffinityExport/<Document>/`:
-- `<Document>.affui`: layout (JSON);
-- `<Document>_assets~/`: baked PNGs, `_preview.png` (reference render of the whole screen) and `_mock_*.png`
+**Screens.** Every visible artboard of the current spread is a screen of its own, with coordinates relative to the
+artboard; its fill becomes the bottom layer. A document without artboards is one screen (the whole spread). Layers on
+the pasteboard outside artboards are not exported (the result lists them).
+
+The output goes to `Desktop/AffinityExport/<Document>/`, one pair per screen:
+- `<Screen>.affui`: layout (JSON);
+- `<Screen>_assets~/`: baked PNGs, `_preview.png` (reference render of the whole screen) and `_mock_*.png`
   (mock-up backgrounds). The folder name ends with `~`, so Unity does not import it on its own.
 
 The exporter writes `unity.id` tags into the layers, so the document becomes modified. **Save it** to keep the ids.
@@ -61,7 +65,12 @@ All fonts of the document must be installed on the machine that exports. When a 
 draws a substitute, and the preview and any baked text use the wrong font. The exporter checks this: its result lists
 `missingFonts`, and the `.affui` report contains an error that Unity shows on import.
 
-Options are at the top of the script (`CONFIG`): `bakeScale`, `documentTitle`, `screenName`, `writeIds`, `outFolder`.
+Options are at the top of the script (`CONFIG`): `bakeScale`, `documentTitle`, `exportName` (folder name, and the screen
+name of a document without artboards), `artboards` (names of the artboards to export; all by default), `writeIds`,
+`outFolder`.
+
+Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
+document background must be transparent (document setup); the exporter reports it when it is not.
 
 ### Layer name tags
 
@@ -95,10 +104,11 @@ Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included
    family, and otherwise falls back with a warning.
 6. Write logic in a **Prefab Variant** of the imported prefab. Find elements from code by `AffinityNode.id`.
 
-### Demo Screen sample
+### Demo Screens sample
 
-**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screen → Import** copies an exported demo
-screen into the project and imports it as a prefab. It was made with `affinity/samples/create-demo-screen.js`, which
+**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screens → Import** copies an exported demo
+document (two artboards: a screen and a popup) into the project and imports them as prefabs. It was made with
+`affinity/samples/create-demo-screen.js`, which
 builds the same document in Affinity (font: Roboto), so you can also try the whole round trip yourself.
 
 ### Linear colour space and URP
@@ -120,7 +130,7 @@ projects the feature does nothing.
 
 ## Limitations
 
-- One document is exported as one screen (the current spread). Artboards are not supported yet.
+- Only the current spread is exported (multi-page documents: one spread per export).
 - Everything is anchored to the top-left corner of its parent; no stretching, no 9-slice yet.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
 - Rotated or skewed text is exported unrotated.
@@ -132,12 +142,12 @@ projects the feature does nothing.
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
 - Tested on Windows only.
 
-Planned: artboards, a settings dialog in Affinity, anchors and 9-slice, symbols as nested prefabs, texture atlases,
+Planned: a settings dialog in Affinity, anchors and 9-slice, symbols as nested prefabs, texture atlases,
 live vector shapes, macOS.
 
 ## Tests
 
-The package has EditMode tests that import the Demo Screen sample and check the prefab against its `.affui` file. To
+The package has EditMode tests that import the Demo Screens sample and check every prefab against its `.affui` file. To
 run them, add the package to `testables` in the project's `Packages/manifest.json`:
 
 ```json
@@ -163,7 +173,7 @@ The project needs TextMesh Pro's essential resources (for the fallback font).
 ```
 
 ```powershell
-node tools/png-compare.mjs <bundle>\<Doc>_assets~\_preview.png <out-dir>\unity_with_mock.png out\cmp 0.25
+node tools/png-compare.mjs <bundle>\<Screen>_assets~\_preview.png <out-dir>\<Screen>_with_mock.png out\cmp 0.25
 ```
 
 The harness files go into the test project's `Assets/Editor/`; `AffuiUrpHarness.cs` needs URP in that project.

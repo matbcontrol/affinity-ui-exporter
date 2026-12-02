@@ -25,12 +25,14 @@
 const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
 const { Application } = require('/application.js');
+const { Buffer } = require('/buffer.js');
 const { DocumentCommand, CompoundCommandBuilder } = require('/commands.js');
 const { File } = require('/fs.js');
 const { FileSystemApi } = require('affinity:fs');
 const { NodeApi } = require('affinity:dom');
 const Common = require('affinity:common');
 const FillsNative = require('affinity:fills');
+const { FillDescriptor } = require('/fills.js');
 const LayerFxNative = require('affinity:layereffects');
 const LineNative = require('affinity:linestyles');
 const StoryNative = require('affinity:story');
@@ -38,7 +40,8 @@ const FontsNative = require('affinity:fonts');
 
 const CONFIG = {
   documentTitle: null, // null = current document; otherwise the title of an open document
-  screenName: null, // name of the exported screen and its files; null = document title
+  exportName: null, // export folder name, and the screen name when the document has no artboards; null = document title
+  artboards: null, // null = every visible artboard is a screen; or a list of artboard names to export
   outFolder: 'AffinityExport',
   bakeScale: 1, // 1 = document pixels; 2 = @2x sprites (layout stays in document pixels)
   writeIds: true,
@@ -52,7 +55,7 @@ const LIVE_TEXT_FX = new Set(['OuterShadow', 'OuterGlow', 'Outline']);
 
 // ---------------------------------------------------------------- helpers
 
-const report = [];
+let report = [];
 function warn(node, message, level = 'warning') {
   report.push({ level, layer: node ? pathOf(node) : null, message });
 }
@@ -129,11 +132,11 @@ function snappedRect(nodes) {
   }
   if (!isFinite(x0)) return null;
   const x = Math.floor(x0), y = Math.floor(y0);
-  return { x, y, w: Math.ceil(x1) - x, h: Math.ceil(y1) - y };
+  return { x: x - screen.x, y: y - screen.y, w: Math.ceil(x1) - x, h: Math.ceil(y1) - y };
 }
 
 function rectOf(b) {
-  return b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+  return b ? { x: b.x - screen.x, y: b.y - screen.y, w: b.width, h: b.height } : null;
 }
 
 function unionRects(rects) {
@@ -229,7 +232,7 @@ function fillColour(fd) {
 
 // PostScript name -> { ps, family, live, baked }. Missing fonts are reported: Affinity silently draws a substitute,
 // so the preview and every baked sprite with that text would use the wrong font.
-const fontsUsed = new Map();
+let fontsUsed = new Map();
 function noteFont(ps, family, live) {
   if (!ps) return;
   const f = fontsUsed.get(ps) || { ps, family, live: 0, baked: 0 };
@@ -373,10 +376,23 @@ function groupIsSplittable(node) {
 
 // ---------------------------------------------------------------- walk
 
-const screen = { w: 0, h: 0 };
-const runsToBake = []; // { entry, nodes }
-const entryNodes = new Map(); // emitted entry -> Affinity nodes it was made from (for overlap checks)
-const mocks = [];
+// state of the screen being exported (the spread, or one artboard)
+const screen = { w: 0, h: 0, x: 0, y: 0, root: null, artboard: null };
+let runsToBake = []; // { entry, nodes }
+let entryNodes = new Map(); // emitted entry -> Affinity nodes it was made from (for overlap checks)
+let mocks = [];
+
+function beginScreen(root, artboard, box) {
+  Object.assign(screen, { root, artboard, x: box.x, y: box.y, w: box.width, h: box.height });
+  report = [];
+  runsToBake = [];
+  entryNodes = new Map();
+  mocks = [];
+  fontsUsed = new Map();
+}
+
+// export area of the current screen
+const screenArea = () => (screen.artboard ? FileExportArea.createForArtboard(screen.artboard.artboardInterface) : FileExportArea.createForCurrentSpread());
 
 function walkContainer(container, out, depth, isScreenRoot) {
   let run = null;
@@ -526,15 +542,18 @@ function collectExportError(records) {
 }
 
 // Exporting a selection renders backdrop-dependent blend modes (Overlay, ...) as Normal. Runs containing them are
-// rendered as the whole spread instead, with every layer outside the run hidden for the moment of the export; the
-// Unity importer trims the transparent borders. Visibility is restored afterwards.
+// rendered as the whole screen (spread or artboard) instead, with every layer outside the run hidden for the moment of
+// the export and the artboard's own fill removed; the Unity importer trims the transparent borders. Everything is
+// restored afterwards.
 function needsSpreadRender(nodes) {
   const dependsOnBackdrop = (n) => safe(() => n.isVisible, true) !== false && (!SEPARABLE_BLENDS.has(blendOf(n)) || children(n).some(dependsOnBackdrop));
   return nodes.some(dependsOnBackdrop);
 }
 
-function exportNodesAsSpread(doc, spread, nodes, file) {
-  const keep = new Set(nodes.map((n) => String(n.nodeId)));
+const hasVisibleFill = (node) => (enumName(FillsNative.FillType, safe(() => node.brushFillDescriptor.fillType, null)) || 'None') !== 'None';
+
+function withScreenAlone(doc, keepNodes, keepFill, fn) {
+  const keep = new Set(keepNodes.map((n) => String(n.nodeId)));
   const contains = (n) => keep.has(String(n.nodeId)) || children(n).some(contains);
   const hidden = [];
   (function hideOthers(parent) {
@@ -544,56 +563,102 @@ function exportNodesAsSpread(doc, spread, nodes, file) {
       if (safe(() => c.isVisible, true) === false) continue;
       hidden.push(c);
     }
-  })(spread);
+  })(screen.root);
   const setVisible = (list, visible) => { if (list.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, list), visible)); };
+  const artboard = screen.artboard;
+  const savedFill = artboard && !keepFill && hasVisibleFill(artboard) ? artboard.brushFillDescriptor : null;
   try {
     setVisible(hidden, false);
+    if (savedFill) doc.executeCommand(DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), FillDescriptor.createNone()));
     doc.selection = null;
-    const opts = FileExportOptions.createWithPresetName('PNG');
-    const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
-    return collectExportError(doc.export(file, opts, FileExportArea.createForCurrentSpread(), size));
+    return fn();
   } finally {
+    if (savedFill) doc.executeCommand(DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), savedFill));
     setVisible(hidden, true);
+  }
+}
+
+// checkAlpha: the rendered layers do not cover the whole screen, so an opaque PNG means an opaque document background
+// (a fully opaque render is written without alpha, which is fine)
+function exportScreenArea(doc, file, checkAlpha) {
+  const opts = FileExportOptions.createWithPresetName('PNG');
+  const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
+  const error = collectExportError(doc.export(file, opts, screenArea(), size));
+  if (!error && checkAlpha && !pngHasAlpha(file)) {
+    warn(null, 'the document background is not transparent, so whole-screen renders come out opaque and cover the UI below them. ' +
+      'Turn on a transparent background in the document setup and export again.', 'error');
+  }
+  return error;
+}
+
+function exportNodesAsSpread(doc, nodes, file) {
+  const r = snappedRect(nodes);
+  const coversScreen = r && r.x <= 0 && r.y <= 0 && r.x + r.w >= screen.w && r.y + r.h >= screen.h;
+  return withScreenAlone(doc, nodes, false, () => exportScreenArea(doc, file, !coversScreen));
+}
+
+// the artboard's own fill, without its content
+function exportArtboardBackground(doc, file) {
+  return withScreenAlone(doc, [], true, () => exportScreenArea(doc, file, false));
+}
+
+function pngHasAlpha(path) {
+  try {
+    const f = File.create(path, 'rb');
+    const buf = Buffer.create(26);
+    f.read(buf, 26);
+    f.close();
+    const colourType = new Uint8Array(buf.arrayBuffer)[25];
+    return colourType === 4 || colourType === 6;
+  } catch (e) {
+    return true; // cannot tell: do not warn
   }
 }
 
 const sanitize = (s) => s.replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'layer';
 
-function main() {
-  const t0 = Date.now();
-  const doc = CONFIG.documentTitle ? Document.all.find((d) => d.title === CONFIG.documentTitle) : Document.current;
-  if (!doc) throw new Error(CONFIG.documentTitle ? 'Document not open: ' + CONFIG.documentTitle : 'No open document');
-  screen.w = doc.widthPixels;
-  screen.h = doc.heightPixels;
+const isArtboard = (n) => safe(() => n.isArtboardEnabled, false) === true;
 
-  const title = sanitize(CONFIG.screenName || doc.title || 'Screen');
-  const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + title;
-  const assets = dir + '/' + title + '_assets~';
+function exportScreen(doc, dir, name) {
+  const assets = dir + '/' + name + '_assets~';
   // start from an empty assets folder so renamed runs do not leave stale sprites behind
   if (safe(() => FileSystemApi.exists(assets), false)) FileSystemApi.removeAll(assets);
   FileSystemApi.createDirectories(assets);
-
-  const originalSelection = doc.selection;
-  const spread = doc.currentSpread;
-  parentPath.set(String(spread.nodeId), '');
+  parentPath.set(String(screen.root.nodeId), '');
 
   const rootChildren = [];
-  walkContainer(spread, rootChildren, 0, true);
+  if (screen.artboard && hasVisibleFill(screen.artboard)) {
+    // the artboard's fill is the bottom layer of the screen
+    const entry = { kind: 'bake', id: idFor(screen.artboard), name: cleanName(screen.artboard) + ' background', rect: null, image: null, blend: 'Normal', opacity: 1, sources: ['/'] };
+    runsToBake.push({ entry, nodes: [screen.artboard], background: true });
+    rootChildren.push(entry);
+  }
+  walkContainer(screen.root, rootChildren, 0, true);
 
   // bake runs
   let index = 0;
   for (const r of runsToBake) {
-    for (const n of r.nodes) collectBakedFonts(n);
-    let rect = snappedRect(r.nodes);
-    if (!rect) {
-      warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
-      r.entry.skip = true;
-      continue;
-    }
     const file = `${String(++index).padStart(3, '0')}_${sanitize(r.entry.name)}.png`;
-    const spreadRender = needsSpreadRender(r.nodes);
-    const error = spreadRender ? exportNodesAsSpread(doc, spread, r.nodes, assets + '/' + file) : exportNodes(doc, r.nodes, assets + '/' + file, rect);
-    if (spreadRender) rect = { x: 0, y: 0, w: screen.w, h: screen.h };
+    let rect, error;
+    if (r.background) {
+      error = exportArtboardBackground(doc, assets + '/' + file);
+      rect = { x: 0, y: 0, w: screen.w, h: screen.h };
+    } else {
+      for (const n of r.nodes) collectBakedFonts(n);
+      rect = snappedRect(r.nodes);
+      if (!rect) {
+        warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
+        r.entry.skip = true;
+        index--;
+        continue;
+      }
+      if (needsSpreadRender(r.nodes)) {
+        error = exportNodesAsSpread(doc, r.nodes, assets + '/' + file);
+        rect = { x: 0, y: 0, w: screen.w, h: screen.h };
+      } else {
+        error = exportNodes(doc, r.nodes, assets + '/' + file, rect);
+      }
+    }
     if (error) warn(r.nodes[0], 'export failed: ' + error, 'error');
     Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale });
   }
@@ -611,17 +676,80 @@ function main() {
     mockEntries.push({ name: cleanName(m), rect, image: file, scale: CONFIG.bakeScale });
   }
   if (CONFIG.exportPreview) {
+    doc.selection = null;
     const opts = FileExportOptions.createWithPresetName('PNG');
     const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
-    doc.export(assets + '/_preview.png', opts, FileExportArea.createForCurrentSpread(), size);
+    doc.export(assets + '/_preview.png', opts, screenArea(), size);
   }
-
-  doc.selection = originalSelection.length ? originalSelection : null;
 
   const fonts = [...fontsUsed.values()].map((f) => Object.assign(f, { installed: isFontInstalled(f.ps) }));
   for (const f of fonts.filter((x) => !x.installed)) {
     warn(null, `font "${f.ps}" (${f.family}) is not installed in Affinity: Affinity draws a substitute, so _preview.png` +
       (f.baked ? ` and ${f.baked} baked text run(s)` : '') + ' use the wrong font. Install it, restart Affinity and export again.', 'error');
+  }
+
+  const bundle = {
+    format: 'affui',
+    version: 1,
+    generator: 'Unity UI Exporter for Affinity 0.1.0',
+    exportedAt: new Date().toISOString(),
+    source: { title: doc.title, path: doc.path, artboard: screen.artboard ? cleanName(screen.artboard) : null },
+    screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale },
+    assetsFolder: name + '_assets~',
+    preview: CONFIG.exportPreview ? '_preview.png' : null,
+    mocks: mockEntries,
+    fonts,
+    root: tree,
+    report,
+  };
+  writeText(dir + '/' + name + '.affui', JSON.stringify(bundle, null, 1));
+
+  const count = (list, k) => list.reduce((n, e) => n + (e.kind === k ? 1 : 0) + (e.children ? count(e.children, k) : 0), 0);
+  return {
+    name,
+    size: [screen.w, screen.h],
+    texts: count(tree, 'text'),
+    bakes: count(tree, 'bake'),
+    groups: count(tree, 'group'),
+    mocks: mockEntries.length,
+    warnings: report.filter((r) => r.level !== 'info').length,
+    missingFonts: fonts.filter((f) => !f.installed).map((f) => f.ps),
+  };
+}
+
+function main() {
+  const t0 = Date.now();
+  const doc = CONFIG.documentTitle ? Document.all.find((d) => d.title === CONFIG.documentTitle) : Document.current;
+  if (!doc) throw new Error(CONFIG.documentTitle ? 'Document not open: ' + CONFIG.documentTitle : 'No open document');
+
+  const exportName = sanitize(CONFIG.exportName || doc.title || 'Screen');
+  const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + exportName;
+  FileSystemApi.createDirectories(dir);
+
+  const originalSelection = doc.selection;
+  const spread = doc.currentSpread;
+  const artboards = children(spread).filter(isArtboard).filter((a) => safe(() => a.isVisible, true) !== false && !tagsOf(a).mock);
+  const wanted = CONFIG.artboards ? artboards.filter((a) => CONFIG.artboards.includes(cleanName(a))) : artboards;
+
+  const screens = [];
+  // layers lying on the pasteboard next to artboards belong to no screen
+  const outsideArtboards = artboards.length ? children(spread).filter((n) => !isArtboard(n) && safe(() => n.isVisible, true) !== false).map(cleanName) : [];
+  try {
+    if (artboards.length) {
+      const used = new Set();
+      for (const a of wanted) {
+        let name = sanitize(cleanName(a));
+        for (let i = 2; used.has(name); i++) name = sanitize(cleanName(a)) + '_' + i;
+        used.add(name);
+        beginScreen(a, a, a.spreadBaseBox);
+        screens.push(exportScreen(doc, dir, name));
+      }
+    } else {
+      beginScreen(spread, null, { x: 0, y: 0, width: doc.widthPixels, height: doc.heightPixels });
+      screens.push(exportScreen(doc, dir, exportName));
+    }
+  } finally {
+    doc.selection = originalSelection.length ? originalSelection : null;
   }
 
   // persistent ids, one undo step
@@ -631,34 +759,15 @@ function main() {
     doc.executeCommand(builder.createCommand());
   }
 
-  const bundle = {
-    format: 'affui',
-    version: 1,
-    generator: 'Unity UI Exporter for Affinity 0.1.0',
-    exportedAt: new Date().toISOString(),
-    source: { title: doc.title, path: doc.path },
-    screen: { name: title, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale },
-    assetsFolder: title + '_assets~',
-    preview: CONFIG.exportPreview ? '_preview.png' : null,
-    mocks: mockEntries,
-    fonts,
-    root: tree,
-    report,
-  };
-  writeText(dir + '/' + title + '.affui', JSON.stringify(bundle, null, 1));
-
-  const count = (list, k) => list.reduce((n, e) => n + (e.kind === k ? 1 : 0) + (e.children ? count(e.children, k) : 0), 0);
   return {
     ok: true,
     dir,
     seconds: (Date.now() - t0) / 1000,
-    texts: count(tree, 'text'),
-    bakes: count(tree, 'bake'),
-    groups: count(tree, 'group'),
-    mocks: mockEntries.length,
+    screens,
+    skippedArtboards: artboards.filter((a) => !wanted.includes(a)).map(cleanName),
+    layersOutsideArtboards: outsideArtboards,
     idsWritten: CONFIG.writeIds ? pendingTags.length : 0,
-    warnings: report.filter((r) => r.level !== 'info').length,
-    missingFonts: fonts.filter((f) => !f.installed).map((f) => f.ps),
+    missingFonts: [...new Set(screens.flatMap((sc) => sc.missingFonts))],
     documentModified: safe(() => doc.isDirty, null),
   };
 }

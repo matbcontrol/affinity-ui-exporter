@@ -1,16 +1,18 @@
-// Creates "Demo Screen", the sample document of Unity UI Exporter for Affinity.
+// Creates the sample document of Unity UI Exporter for Affinity: two artboards, "DemoScreen" and "DemoPopup", each
+// exported as its own screen.
 //
 // The document exercises the exporter's rules: live text with effects TextMeshPro can reproduce, text that must be
-// baked (gradient overlay), frame text with coloured runs and paragraph spacing, Add / Multiply / Overlay blend modes,
-// a group kept as a container (button with a live label), a group baked whole (badge with an effect), and [mock] /
-// [bake] layer tags. Its export is the package sample and the fixture of the importer tests.
+// baked (gradient overlay), frame text with coloured, bold and italic runs and paragraph spacing, Add / Multiply /
+// Overlay blend modes, a group kept as a container (button with a live label), a group baked whole (badge with an
+// effect), an artboard fill, and [mock] / [bake] layer tags. Its export is the package sample and the fixture of the
+// importer tests.
 //
 // Run inside Affinity 3.3+ (Scripts panel, or `node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js`).
 // A new document is created; save it yourself. Uses the font Roboto (Apache License 2.0, fonts.google.com).
 'use strict';
 
 const { Document, NewDocumentOptions, InsertionMode } = require('/document.js');
-const { AddChildNodesCommandBuilder, DocumentCommand } = require('/commands.js');
+const { AddChildNodesCommandBuilder, CompoundCommandBuilder, DocumentCommand } = require('/commands.js');
 const { Rectangle, Point, Transform } = require('/geometry.js');
 const { ShapeNodeDefinition, ArtTextNodeDefinition, FrameTextNodeDefinition, ContainerNodeDefinition } = require('/nodes.js');
 const { Selection } = require('/selections.js');
@@ -23,7 +25,8 @@ const { FillDescriptor, GradientFill, GradientFillType } = require('/fills.js');
 const { OuterShadowLayerEffect, OuterGlowLayerEffect, OutlineLayerEffect, GradientOverlayLayerEffect, GaussianBlurLayerEffect } = require('/layereffects.js');
 const Common = require('affinity:common');
 
-const W = 1920, H = 1080;
+const W = 1920, H = 1080; // DemoScreen
+const POPUP = { x: W + 160, y: 0, w: 960, h: 600 }; // DemoPopup
 const FONT = 'Roboto';
 const steps = [];
 
@@ -61,12 +64,14 @@ const doc = step('create document', () => {
   return Document.create(o);
 });
 
+let screenRoot = null; // artboard that receives top-level layers
+
 function add(def, parent) {
   // explicit target: otherwise new nodes go next to the selection or into the current layer.
   // Inside_AtBack appends to the child list, i.e. on top of the earlier siblings.
   doc.selection = null;
   const b = AddChildNodesCommandBuilder.create();
-  b.setInsertionTarget(parent || doc.currentSpread);
+  b.setInsertionTarget(parent || screenRoot || doc.currentSpread);
   b.setInsertionMode(InsertionMode.Inside_AtBack);
   b.addNode(def);
   doc.executeCommand(b.createCommand(true));
@@ -106,6 +111,7 @@ function story(isFrame, runs, { align = null, spaceAfter = null } = {}) {
     if (r.paragraphBreak) { sb.addParagraphBreak(); continue; }
     sb.applyGlyphDelta(StoryDelta.createFamilyName(r.font || FONT));
     sb.applyGlyphDelta(StoryDelta.createWeight(r.bold ? FontWeight.Bold : FontWeight.Normal));
+    sb.applyGlyphDelta(StoryDelta.createItalic(!!r.italic));
     sb.applyGlyphDelta(StoryDelta.createGlyphDouble(GlyphAttDoubleType.Height, r.size));
     sb.applyGlyphDelta(StoryDelta.createBrushFill(solid(r.colour)));
     sb.addText(r.text);
@@ -143,6 +149,23 @@ function outerShadow(node, { radius, offset, angleDeg, colour, opacity = 1 }) {
 // ---------------------------------------------------------------- layers, bottom to top
 
 if (doc) {
+  const [mainBoard, popupBoard] = step('artboards', () => {
+    const b = CompoundCommandBuilder.create();
+    for (const [x, y, w, h] of [[0, 0, W, H], [POPUP.x, POPUP.y, POPUP.w, POPUP.h]]) {
+      const def = ShapeNodeDefinition.createDefault();
+      def.shape = ShapeRectangle.create();
+      def.setBoundingRectangle(new Rectangle(x, y, w, h));
+      b.addCommand(DocumentCommand.createAddArtboard(def));
+    }
+    run(b.createCommand());
+    const boards = [];
+    for (let c = doc.currentSpread.firstChild; c; c = c.nextSibling) if (c.isArtboardEnabled) boards.push(c);
+    run(DocumentCommand.createSetDescription(sel(boards[0]), 'DemoScreen'));
+    run(DocumentCommand.createSetDescription(sel(boards[1]), 'DemoPopup'));
+    return boards;
+  }) || [];
+  screenRoot = mainBoard;
+
   step('reference mock', () => {
     // [mock]: reference only, not exported as UI; at the bottom like a screenshot of the target design
     shape('Reference [mock]', ShapeRectangle.create(), [0, 0, W, H], solid(rgba(255, 0, 255)));
@@ -235,6 +258,44 @@ if (doc) {
 
   step('footer [bake]', () => {
     artText('Footer [bake]', [{ text: 'v0.1 sample', size: 24, colour: rgba(150, 156, 190) }], [W - 120, H - 70], { align: ParagraphAlignXType.Right });
+  });
+
+  // ---------------------------------------------------------------- DemoPopup
+  screenRoot = popupBoard;
+  const px = POPUP.x, py = POPUP.y;
+
+  step('popup artboard fill', () => {
+    run(DocumentCommand.createSetBrushFill(sel(popupBoard), solid(rgba(10, 12, 24, 200))));
+  });
+
+  step('popup panel', () => {
+    const n = shape('Popup panel', roundedRect(800, 460, 28), [px + 80, py + 70, 800, 460], solid(rgba(36, 42, 78)));
+    outerShadow(n, { radius: 30, offset: 12, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.6 });
+  });
+
+  step('popup title', () => {
+    artText('Popup title', [{ text: 'SETTINGS', size: 52, bold: true, colour: rgba(255, 244, 214) }], [px + POPUP.w / 2, py + 160], { align: ParagraphAlignXType.Centre });
+  });
+
+  step('popup body (bold and italic runs)', () => {
+    const grey = rgba(210, 212, 230), accent = rgba(255, 170, 70);
+    frameText('Popup body', [
+      { text: 'Sound effects: ', size: 30, colour: grey },
+      { text: 'on', size: 30, bold: true, colour: accent },
+      { paragraphBreak: true },
+      { text: 'Music: ', size: 30, colour: grey },
+      { text: 'off', size: 30, bold: true, colour: accent },
+      { paragraphBreak: true },
+      { text: 'Changes apply ', size: 26, colour: grey },
+      { text: 'after a restart', size: 26, italic: true, colour: grey },
+      { text: '.', size: 26, colour: grey },
+    ], [px + 160, py + 210, 640, 200], { spaceAfter: 10 });
+  });
+
+  step('popup button', () => {
+    const c = container('OK button');
+    shape('OK button background', roundedRect(240, 80, 40), [px + 360, py + 420, 240, 80], solid(rgba(255, 150, 60)), c);
+    artText('OK button label', [{ text: 'OK', size: 40, bold: true, colour: rgba(255, 255, 255) }], [px + 480, py + 474], { align: ParagraphAlignXType.Centre }, c);
   });
 
   step('deselect', () => { doc.selection = null; });

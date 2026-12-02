@@ -2,10 +2,11 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T10:38:32.623Z",
+ "exportedAt": "2026-12-02T12:03:04.110Z",
  "source": {
   "title": "<Untitled>",
-  "path": ""
+  "path": "",
+  "artboard": "DemoScreen"
  },
  "screen": {
   "name": "DemoScreen",
@@ -47,7 +48,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "u2a3761026773",
+   "id": "ufea368db37ee",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -68,7 +69,7 @@
   },
   {
    "kind": "bake",
-   "id": "u229e820050d6",
+   "id": "u1a1faa65c512",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -86,7 +87,7 @@
   },
   {
    "kind": "text",
-   "id": "u15f910cfa4dd",
+   "id": "u83bfe6b97c50",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -138,7 +139,7 @@
   },
   {
    "kind": "bake",
-   "id": "u5d0a4fd8542b",
+   "id": "ua7ec2cb05f04",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -156,7 +157,7 @@
   },
   {
    "kind": "bake",
-   "id": "ub5c65b7973e2",
+   "id": "u07f85ffef8d8",
    "name": "Subtitle",
    "rect": {
     "x": 768,
@@ -174,7 +175,7 @@
   },
   {
    "kind": "text",
-   "id": "ueed25e5131ff",
+   "id": "u7a1ed50a590f",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -239,13 +240,13 @@
   },
   {
    "kind": "group",
-   "id": "u1fd253811226",
+   "id": "ua137950448de",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u79d8e2e8f0c7",
+     "id": "u1f30ebed807b",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -263,7 +264,7 @@
     },
     {
      "kind": "text",
-     "id": "u4b962985dd95",
+     "id": "u5926298c284d",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -321,7 +322,7 @@
   },
   {
    "kind": "bake",
-   "id": "u16ddff01e505",
+   "id": "u3636848e756c",
    "name": "Badge + Footer",
    "rect": {
     "x": 1316,
