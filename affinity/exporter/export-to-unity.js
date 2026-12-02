@@ -12,7 +12,7 @@
 //
 // What it does:
 //   * text stays LIVE (TextMeshPro in Unity): content, per-run font / weight / size / colour / tracking, alignment,
-//     paragraph spacing, shadow / glow / outline; text with effects TextMeshPro cannot reproduce is baked;
+//     paragraph spacing, shadow / glow / outline, linear gradients; text with effects TextMeshPro cannot reproduce is baked;
 //   * everything else is BAKED by Affinity's own renderer into PNG "runs" (consecutive decorative layers rendered
 //     together), so effects and blend modes are exact;
 //   * groups that contain live text are kept as containers, unless the group has effects, masks or a non-normal blend:
@@ -69,6 +69,7 @@ Object.assign(CONFIG, globalThis.SCRIPT_OPTIONS || {});
 
 const SEPARABLE_BLENDS = new Set(['Normal', 'Add', 'Screen', 'Multiply']);
 const LIVE_TEXT_FX = new Set(['OuterShadow', 'OuterGlow', 'Outline']);
+const PAINT_FX = new Set(['GradientOverlay', 'ColourOverlay']); // recolour the glyphs: live when the result is a colour or a linear gradient
 
 // ---------------------------------------------------------------- helpers
 
@@ -291,6 +292,68 @@ function collectBakedFonts(node) {
   for (const c of children(node)) collectBakedFonts(c);
 }
 
+// The colours a text ends up with, measured in a large render of the layer alone: all overlays, blend modes and opacities are
+// in it. -> { colour } | { from, to, stops } (a linear gradient, points on the screen) | null (something else)
+const textPaints = new Map();
+function textPaint(node) {
+  const key = String(node.nodeId);
+  if (!textPaints.has(key)) textPaints.set(key, safe(() => measurePaint(node), null));
+  return textPaints.get(key);
+}
+
+function measurePaint(node) {
+  // parts of different colours would look like a gradient with hard steps
+  const story = node.story, colours = new Set();
+  for (let at = 0, end; at < story.length; at = end) {
+    end = Math.max(at + 1, story.getGlyphAttsRunEnd(at, story.length));
+    const fill = fillColour(safe(() => story.getGlyphAtts(at).brushFill, null));
+    colours.add(fill && fill.gradient ? 'gradient' : fill && fill.colour);
+  }
+  if (colours.size > 1) return null;
+
+  const box = exactBox(node), text = node.spreadBaseBox;
+  const options = NodeRenderingEngineOptions.create();
+  options.scale = Math.min(160 / text.height, 2048 / box.width);
+  options.isIsolatedRendering = true;
+  const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
+  const buffer = engine.createCompatibleBuffer(true).buffer;
+  const px = new Uint8Array(buffer.arrayBuffer || buffer);
+  const { width, height } = engine;
+  // Pixels inside the glyphs: as opaque as the layer, not of an outline's colour, and no such pixels around them. Shadows
+  // show through a translucent text, so it can only be measured without them.
+  let most = 0;
+  for (let i = 3; i < px.length; i += 4) most = Math.max(most, px[i]);
+  const others = visibleEffects(node).filter((e) => !PAINT_FX.has(effectType(e)));
+  if (most < 250 && (most < 25 || others.length)) return null;
+  const outlines = others.filter((e) => effectType(e) === 'Outline').map((e) => hex(safe(() => e.colour, null))).filter(Boolean)
+    .map((c) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)));
+  const face = new Uint8Array(width * height);
+  for (let i = 0; i < face.length; i++) {
+    face[i] = px[i * 4 + 3] >= most - 2 && !outlines.some((c) => c.every((v, k) => Math.abs(v - px[i * 4 + k]) <= 16)) ? 1 : 0;
+  }
+  const inside = [];
+  const r = outlines.length ? 2 : 1; // the outline's edge is antialiased too
+  for (let y = r; y < height - r; y++) for (let x = r; x < width - r; x++) {
+    const i = y * width + x;
+    if (face[i] && face[i - r] && face[i + r] && face[i - r * width] && face[i + r * width]) inside.push(i);
+  }
+  if (inside.length < 50) return null;
+  const points = [];
+  for (let k = 0; k < inside.length; k += Math.max(1, inside.length / 4000)) {
+    const i = inside[Math.floor(k)], x = i % width, y = Math.floor(i / width);
+    points.push({ x: box.x - screen.x + (x + 0.5) / width * box.width, y: box.y - screen.y + (y + 0.5) / height * box.height, c: [px[i * 4], px[i * 4 + 1], px[i * 4 + 2]] });
+  }
+  const paint = fitPaint(points);
+  if (!paint) return null;
+  const toHex = (c) => '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('') + 'ff';
+  if (paint.colour) return { colour: toHex(paint.colour) };
+  // the axis through the middle of the text
+  const [dx, dy] = paint.direction;
+  const cx = text.x - screen.x + text.width / 2, cy = text.y - screen.y + text.height / 2;
+  const at = (p) => { const d = p - (cx * dx + cy * dy); return { x: cx + dx * d, y: cy + dy * d }; };
+  return { from: at(paint.start), to: at(paint.end), stops: paint.stops.map(([t, c]) => ({ at: Math.round(t * 1000) / 1000, colour: toHex(c) })) };
+}
+
 function textNode(node, id) {
   const story = safe(() => node.story, null);
   const kind = cls(node) === 'FrameTextNode' ? 'frame' : 'art';
@@ -306,6 +369,7 @@ function textNode(node, id) {
   }
 
   const len = safe(() => story.length, 0);
+  let gradientFill = false;
   const runs = [];
   let pos = 0;
   let guard = 0;
@@ -314,7 +378,7 @@ function textNode(node, id) {
     const a = safe(() => story.getGlyphAtts(pos), null);
     const font = a ? safe(() => a.font, null) : null;
     const fc = a ? fillColour(safe(() => a.brushFill, null)) : null;
-    if (fc && fc.gradient) warn(node, 'gradient text fill exported as its first colour');
+    if (fc && fc.gradient) gradientFill = true;
     noteFont(safe(() => font.postscriptName, null), safe(() => font.familyName, null), true);
     runs.push({
       text: safe(() => story.getText(pos, end - pos), ''),
@@ -337,7 +401,13 @@ function textNode(node, id) {
   const overrideOf = (at) => { const a = safe(() => story.getGlyphAtts(at), null); return (a && (safe(() => a.leadingOverrideType.value ?? a.leadingOverrideType, 0) || 0) !== 0 && safe(() => a.absoluteLeading, 0)) || 0; };
   const leadingOverride = len ? overrideOf(0) * scale : 0;
 
-  const effects = visibleEffects(node).map(dumpEffect);
+  let visible = visibleEffects(node);
+  const painted = visible.some((e) => PAINT_FX.has(effectType(e))) || gradientFill;
+  const paint = painted ? textPaint(node) : null;
+  if (paint) visible = visible.filter((e) => !PAINT_FX.has(effectType(e)));
+  else if (gradientFill) warn(node, 'gradient text fill exported as its first colour');
+  if (paint && paint.colour) for (const r of runs) r.colour = paint.colour;
+  const effects = visible.map(dumpEffect);
   for (const e of effects) {
     if (!LIVE_TEXT_FX.has(e.type)) warn(node, `text effect ${e.type} is not reproduced live yet (TextMeshPro)`);
   }
@@ -358,18 +428,24 @@ function textNode(node, id) {
     opacity: safe(() => node.globalOpacity, 1),
     blend,
     effects,
+    gradient: paint && paint.stops ? paint : undefined,
   };
 }
 
 // ---------------------------------------------------------------- classification
 
 // Reasons a text layer would look wrong as live TextMeshPro text. Such text is baked unless tagged [live].
+const effectType = (e) => enumName(LayerFxNative.LayerEffectType, safe(() => e.type, null));
+
 function liveTextBlockers(node) {
   const reasons = [];
+  const painted = [];
   for (const e of visibleEffects(node)) {
-    const type = enumName(LayerFxNative.LayerEffectType, safe(() => e.type, null));
-    if (!LIVE_TEXT_FX.has(type)) reasons.push(type);
+    const type = effectType(e);
+    if (PAINT_FX.has(type)) painted.push(type);
+    else if (!LIVE_TEXT_FX.has(type)) reasons.push(type);
   }
+  if (painted.length && (reasons.length || !textPaint(node))) reasons.push(...painted);
   const blend = blendOf(node);
   if (blend !== 'Normal') reasons.push('blend ' + blend);
   return [...new Set(reasons)];
@@ -599,6 +675,80 @@ function hasHole(boxes, box) {
   };
   return hole('x', 'w') || hole('y', 'h');
 }
+// Finds out how the pixels of a text are coloured. points: { x, y, c: [r, g, b] }, 0 to 255
+// -> { colour }, { direction, start, end, stops: [[0..1, colour], ...] } for a linear gradient (positions are projections on
+// the direction), or null when the colour depends on something else (inner shadows, several colours, other gradients).
+// A few stray points (antialiased edges) do not matter.
+function fitPaint(points) {
+  const channels = [0, 1, 2];
+  const part = (values, share) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * share))];
+  const middle = channels.map((k) => part(points.map((p) => p.c[k]), 0.5));
+  const same = points.filter((p) => channels.every((k) => Math.abs(p.c[k] - middle[k]) <= 2));
+  if (same.length >= 0.97 * points.length) return { colour: middle };
+
+  // colours along a direction as a polyline through the averages of equal parts, and how far the points are off it
+  const along = (degrees, parts, points, range = null) => {
+    const direction = [Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180)];
+    const at = points.map((p) => p.x * direction[0] + p.y * direction[1]);
+    let [start, end] = range || [Infinity, -Infinity];
+    if (!range) for (const v of at) { start = Math.min(start, v); end = Math.max(end, v); }
+    const sums = Array.from({ length: parts }, () => [0, 0, 0, 0, 0]); // count, position, r, g, b
+    at.forEach((v, i) => {
+      const s = sums[Math.min(parts - 1, Math.floor((v - start) / (end - start) * parts))];
+      s[0]++; s[1] += v;
+      for (const k of channels) s[2 + k] += points[i].c[k];
+    });
+    const line = sums.filter((s) => s[0]).map((s) => [(s[1] / s[0] - start) / (end - start), channels.map((k) => s[2 + k] / s[0])]);
+    const errors = at.map((v, i) => {
+      const c = colourAt(line, (v - start) / (end - start));
+      return Math.sqrt(channels.reduce((q, k) => q + (points[i].c[k] - c[k]) ** 2, 0));
+    });
+    return { degrees, direction, start, end, line, errors, rms: Math.sqrt(errors.reduce((s, v) => s + v * v, 0) / errors.length) };
+  };
+  let best = null;
+  const search = (from, to, step, parts) => { for (let d = from; d <= to; d += step) { const r = along(d, parts, points); if (!best || r.rms < best.rms) best = r; } };
+  search(0, 175, 5, 24);
+  let centre = best.degrees;
+  best = null;
+  search(centre - 5, centre + 5, 1, 32);
+  centre = best.degrees;
+  best = null;
+  search(centre - 1, centre + 1, 0.25, 48);
+  const limit = part(best.errors, 0.97);
+  if (limit > 12) return null;
+  best = along(best.degrees, 48, points.filter((_, i) => best.errors[i] <= limit), [best.start, best.end]);
+  if (best.rms > 3 || part(best.errors, 0.97) > 8) return null;
+
+  // continue to both ends, then keep only the points that bend the line
+  const line = best.line.map(([t, c]) => [t, c]);
+  const extend = (i, j, t) => channels.map((k) => line[i][1][k] + (line[i][1][k] - line[j][1][k]) * (t - line[i][0]) / (line[i][0] - line[j][0] || 1));
+  if (line.length > 1) {
+    const first = extend(0, 1, 0), last = extend(line.length - 1, line.length - 2, 1);
+    line.unshift([0, first]);
+    line.push([1, last]);
+  }
+  const simplify = (from, to) => {
+    let worst = 1.5, at = -1;
+    for (let i = from + 1; i < to; i++) {
+      const c = colourAt([line[from], line[to]], line[i][0]);
+      const d = Math.max(...channels.map((k) => Math.abs(line[i][1][k] - c[k])));
+      if (d > worst) { worst = d; at = i; }
+    }
+    return at < 0 ? [line[to]] : [...simplify(from, at), ...simplify(at, to)];
+  };
+  return { direction: best.direction, start: best.start, end: best.end, stops: [line[0], ...simplify(0, line.length - 1)] };
+}
+
+// colour of a polyline [[position, colour], ...] at a position
+function colourAt(line, t) {
+  let i = 1;
+  while (i < line.length - 1 && line[i][0] < t) i++;
+  if (line.length === 1) return line[0][1];
+  const [a, b] = [line[i - 1], line[i]];
+  const f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1)));
+  return a[1].map((v, k) => v + (b[1][k] - v) * f);
+}
+
 // The painted scene behind the UI. items: the layers of a screen from the bottom up, { painting, filled, opaque } (how much
 // of the screen a painting covers with anything, and without showing what is below).
 // The scene reaches from the bottom to the last painting in a row that fills the screen: one that leaves most of it empty is

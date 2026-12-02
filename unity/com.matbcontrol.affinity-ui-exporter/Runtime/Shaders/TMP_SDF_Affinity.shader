@@ -2,6 +2,8 @@
 // (Unity Companion License), identical to it unless the global _AffinityUIGamma is 1. The URP feature
 // AffinityGammaUIFeature sets it while drawing UI into its gamma buffer: all input colours are then
 // re-encoded to sRGB, so the text blends with the rest of the UI like in Affinity.
+// With AFFINITY_GRADIENT the face is tinted with a colour ramp; AffinityTextGradient writes the position on it into
+// the second UV channel.
 
 Shader "Affinity UI Exporter/TMP SDF" {
 
@@ -26,6 +28,8 @@ Properties {
 	_ScaleRatioA		("Scale RatioA", float) = 1
 	_ScaleRatioB		("Scale RatioB", float) = 1
 	_ScaleRatioC		("Scale RatioC", float) = 1
+
+	[NoScaleOffset] _AffinityRamp ("Gradient Ramp", 2D) = "white" {}
 
 	_MainTex			("Font Atlas", 2D) = "white" {}
 	_TextureWidth		("Texture Width", float) = 512
@@ -85,6 +89,7 @@ SubShader {
 		#pragma fragment PixShader
 		#pragma shader_feature __ OUTLINE_ON
 		#pragma shader_feature __ UNDERLAY_ON UNDERLAY_INNER
+		#pragma shader_feature_local __ AFFINITY_GRADIENT
 
 		#pragma multi_compile __ UNITY_UI_CLIP_RECT
 		#pragma multi_compile __ UNITY_UI_ALPHACLIP
@@ -122,6 +127,11 @@ SubShader {
 		uniform float		_PerspectiveFilter;
 		uniform float		_Sharpness;
 
+		#if AFFINITY_GRADIENT
+		uniform sampler2D	_AffinityRamp;
+		uniform float4		_AffinityRamp_TexelSize;
+		#endif
+
 		float _AffinityUIGamma; // global, not a material property
 		inline fixed4 AffinityGamma(fixed4 c)
 		{
@@ -150,6 +160,9 @@ SubShader {
 			#if (UNDERLAY_ON | UNDERLAY_INNER)
 			float4	texcoord1		: TEXCOORD3;			// Texture UV, alpha, reserved
 			half2	underlayParam	: TEXCOORD4;			// Scale(x), Bias(y)
+			#endif
+			#if AFFINITY_GRADIENT
+			float	ramp			: TEXCOORD5;			// Position on the gradient, 0 to 1
 			#endif
 		};
 
@@ -233,6 +246,9 @@ SubShader {
 			output.texcoord1 = float4(input.texcoord0 + layerOffset, input.color.a, 0);
 			output.underlayParam = half2(layerScale, layerBias);
 			#endif
+			#if AFFINITY_GRADIENT
+			output.ramp = input.texcoord1.x;
+			#endif
 
 			return output;
 		}
@@ -244,10 +260,17 @@ SubShader {
 			UNITY_SETUP_INSTANCE_ID(input);
 
 			half d = tex2D(_MainTex, input.texcoord0.xy).a * input.param.x;
-			half4 c = input.faceColor * saturate(d - input.param.w);
+			half4 face = input.faceColor;
+			#if AFFINITY_GRADIENT
+			// from the centre of the first texel to the centre of the last one
+			float at = (saturate(input.ramp) * (_AffinityRamp_TexelSize.z - 1) + 0.5) * _AffinityRamp_TexelSize.x;
+			fixed4 ramp = AffinityGamma(tex2D(_AffinityRamp, float2(at, 0.5)));
+			face *= half4(ramp.rgb * ramp.a, ramp.a);
+			#endif
+			half4 c = face * saturate(d - input.param.w);
 
 			#ifdef OUTLINE_ON
-			c = lerp(input.outlineColor, input.faceColor, saturate(d - input.param.z));
+			c = lerp(input.outlineColor, face, saturate(d - input.param.z));
 			c *= saturate(d - input.param.y);
 			#endif
 

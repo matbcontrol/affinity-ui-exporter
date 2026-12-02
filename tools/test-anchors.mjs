@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd };`)();
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -96,6 +96,33 @@ const tests = {
     assert.deepEqual(end(picture, ui, ui, picture, fog, ui), [5, 1, 0]); // an older version of the UI under the new scene
     assert.deepEqual(end(ui, ui, picture, ui), [3, 1, 0]);
     assert.deepEqual(end(picture, ui, ui, picture), [1, 0, -1]); // a screenshot laid over everything
+  },
+  'the colours of a text: one, a linear gradient, or something else'() {
+    const pixels = (colour) => { const out = []; for (let y = 0; y < 60; y++) for (let x = 0; x < 200; x++) if ((x * 7 + y * 3) % 11 < 4) out.push({ x: 500 + x, y: 300 + y, c: colour(x, y).map((v) => Math.round(Math.max(0, Math.min(255, v)))) }); return out; };
+    assert.deepEqual(fitPaint(pixels(() => [200, 10, 30])).colour.map(Math.round), [200, 10, 30]);
+
+    // every pixel of the text gets its colour back from the gradient
+    const check = (colour, tolerance) => {
+      const points = pixels(colour), paint = fitPaint(points);
+      assert.ok(paint && paint.stops, 'a gradient');
+      for (const p of points) {
+        const c = colourAt(paint.stops, (p.x * paint.direction[0] + p.y * paint.direction[1] - paint.start) / (paint.end - paint.start));
+        p.c.forEach((v, k) => assert.ok(Math.abs(v - c[k]) <= tolerance, `${v} and ${c[k]} at ${p.x},${p.y}`));
+      }
+      return paint;
+    };
+    assert.equal(check((x, y) => [255, 230 - y, 100 + y * 2], 2).stops.length, 2);
+    check((x, y) => [(x + y * 2) * 0.7, 255 - (x + y * 2) * 0.4, 128], 4); // at an angle
+    assert.equal(fitPaint(pixels((x, y) => [x, y * 4, 128])), null); // two gradients at once
+    const clamped = check((x, y) => [40 + Math.max(0, y - 20) * 4, 20, 20], 5); // flat at the top
+    assert.ok(clamped.stops.length >= 3 && clamped.stops.length <= 6, clamped.stops.length + ' stops');
+
+    const strays = (points) => points.map((p, i) => (i % 70 ? p : { ...p, c: [30, 20, 60] })); // edges of an outline
+    assert.deepEqual(fitPaint(strays(pixels(() => [200, 10, 30]))).colour, [200, 10, 30]);
+    assert.equal(fitPaint(strays(pixels((x, y) => [255, 230 - y, 100 + y * 2]))).stops.length, 2);
+
+    assert.equal(fitPaint(pixels((x, y) => [Math.hypot(x - 100, y - 30) * 2, 0, 0])), null); // radial
+    assert.equal(fitPaint(pixels((x) => (Math.floor(x / 10) % 2 && x % 10 < 5 ? [255, 0, 0] : [0, 0, 255])).map((p, i) => ({ ...p, c: i % 3 ? p.c : [0, 255, 0] }))), null); // noise
   },
   'without inference only tags count'() {
     assert.deepEqual(anchors([item(0, 0, W, H), item(1680, 30, 200, 80), item(1680, 960, 200, 80, { tag: parseAnchorTags({ anchor: 'bottom-right' }) })], false),

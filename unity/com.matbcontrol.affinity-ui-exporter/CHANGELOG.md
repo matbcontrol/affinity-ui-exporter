@@ -22,6 +22,8 @@ First version.
   that belongs to different places of the screen becomes separate sprites. Files without anchors import as before.
 - 9-slice: the uniform middle of panels, buttons and lines is found on import and cut out of the texture, and the image is
   sliced; layer name tags `[9slice:24]`, `[9slice]` and `[9slice:off]` override it.
+- Text with linear gradients and colour overlays stays live: the exporter measures the resulting colours, `AffinityTextGradient`
+  and the text shader draw them, also after code changes the text and together with outlines and shadows.
 - The painted scene behind the UI (pictures, fog, light, and what an opaque picture hides) is recognised as a mock-up as a
   whole. Groups with Add / Screen / Multiply layers stay containers so that these layers blend with what is below them.
   `[split]` turns every layer of a group into an object.

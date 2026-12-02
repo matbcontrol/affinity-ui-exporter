@@ -2,7 +2,7 @@
 
 Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity (uGUI) so that they look the same as in Affinity:
 
-- **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow and outline.
+- **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
 - **Hierarchy and positions** follow the document. Every element carries a stable id (`AffinityNode.id`) that survives re-exports.
@@ -110,8 +110,8 @@ Automatic rules:
 - the painted scene behind the UI is a mock-up and not exported: full-screen pictures and effects (fog, light, darkening)
   from the bottom up, and everything an opaque full-screen picture hides, such as an older version of the UI. The report
   lists these layers; tag one `[bake]` to keep it. Unity gets the scene as one picture for alignment checks;
-- text with effects TextMeshPro cannot reproduce (gradient overlay, inner shadow, inner glow, a non-normal blend mode)
-  is baked;
+- text with effects TextMeshPro cannot reproduce (inner shadow, inner glow, gradients that are not linear, a gradient over
+  parts of different colours, a non-normal blend mode) is baked;
 - groups with masks, adjustments or effects are baked whole; the report says when they contained text;
 - other groups without live text become one sprite, unless they contain Add, Screen or Multiply layers, which have to blend
   with what is below the group.
@@ -171,8 +171,8 @@ Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included
    weights of each family (so a bold word inside regular text uses the real bold font) and reimports all `.affui` files. Without a map entry the importer looks for a TMP font asset by PostScript name, then by
    family, and otherwise falls back with a warning.
 6. Write logic in a **Prefab Variant** of `<Screen>.prefab`. Find elements from code by `AffinityNode.id`. Text of one style
-   keeps its look when code sets `text`: font, size, colour and tracking are properties of the component, and tags are only
-   used for parts of another style.
+   keeps its look when code sets `text`: font, size, colour, tracking and gradient are properties of the object, and tags
+   are only used for parts of another style.
 
 ### Re-exports and Prefab Variants
 
@@ -180,7 +180,7 @@ Every import of a `.affui` updates `<Screen>.prefab` in place, matching objects 
 exporter keeps in each Affinity layer):
 
 - **Updated from the design:** object names, order and parents, `RectTransform` layout, and the `Image`,
-  `TextMeshProUGUI`, `CanvasGroup` and `AffinityCover` components. New layers are added; removed layers are deleted with everything
+  `TextMeshProUGUI`, `CanvasGroup`, `AffinityCover` and `AffinityTextGradient` components. New layers are added; removed layers are deleted with everything
   under them.
 - **Kept:** everything in Prefab Variants (property overrides, added components and children, active state), and
   components or children added to the base prefab itself.
@@ -219,8 +219,9 @@ projects the feature does nothing.
 - Sliced sprites expect the canvas' **Reference Pixels Per Unit** to be 100 (Unity's default); other values scale the borders.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
 - Rotated or skewed text is exported unrotated.
-- Numbers and other text with a gradient overlay are baked, so code cannot change them; `[live]` keeps them live in a plain
-  colour.
+- Very large live text has slightly rounded corners, like all TextMesh Pro text; tag a decorative title `[bake]` to keep it exact.
+- Add layers over bright areas come out a little brighter than in Affinity, which limits the sum before it applies the
+  opacity. GPU blending cannot do that.
 - Text with tracking is drawn without kerning (TextMesh Pro drops the tracking between kerned letters of dynamic fonts).
 - TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
 - Different font families inside one text layer are drawn with the first run's font (weights and italics of the same family are fine).

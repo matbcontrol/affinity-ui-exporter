@@ -67,6 +67,7 @@ namespace AffinityUIExporter.Editor.Tests
             root.Remove(shade);
             J.Arr(Find(root, "Button"), "children").Insert(0, shade);
             ((Dictionary<string, object>)J.Arr(Find(root, "Button label"), "runs")[0])["tracking"] = 0.45; // new tracking
+            Find(root, "Coins amount").Remove("gradient");                                       // plain colour now
             Find(root, "Panel shade")["slice"] = false;                                          // [9slice:off]
             Find(root, "Background").Remove("anchor");                                           // covers the screen no more
             Find(root, "Corner left")["anchor"] = new Dictionary<string, object> { { "x", "stretch" }, { "y", "stretch" }, { "cover", true } };
@@ -160,6 +161,14 @@ namespace AffinityUIExporter.Editor.Tests
             Assert.That(variant.GetComponentsInChildren<AffinityNode>(true).Any(n => n.id == _ids["Subtitle"]), Is.False, "removed layer");
             var order = variant.transform.Cast<Transform>().Select(t => t.GetComponent<AffinityNode>()?.id).Where(id => id != null).ToList();
             Assert.That(order.IndexOf(_ids["Title spark"]), Is.LessThan(order.IndexOf(_ids["Title"])), "reordered layers");
+        }
+
+        [Test]
+        public void RemovedGradient_LeavesPlainText()
+        {
+            var amount = Node(Variant, "Coins amount");
+            Assert.That(amount.GetComponent<AffinityTextGradient>(), Is.Null);
+            Assert.That(amount.GetComponent<TextMeshProUGUI>().fontSharedMaterial.IsKeywordEnabled("AFFINITY_GRADIENT"), Is.False);
         }
 
         [Test]

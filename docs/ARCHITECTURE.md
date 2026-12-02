@@ -26,8 +26,8 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    fill baked as the bottom layer); without artboards the spread is one screen. Then, per screen:
    **walk** the visible layers from bottom to top.
 2. **Classify** every layer:
-   - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline) and whose
-     blend mode is Normal. Tags `[live]` / `[bake]` override.
+   - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline, and overlays that
+     end in one colour or a linear gradient) and whose blend mode is Normal. Tags `[live]` / `[bake]` override.
    - **Group** kept as a container: a group with live text inside, tagged `[split]`, or with Add / Screen / Multiply layers
      (groups pass blending through by default, so these layers blend with what is below the group), and without effects,
      masks, adjustments or a non-normal blend. Otherwise the group is baked whole. The SDK does not tell whether a group
@@ -95,6 +95,14 @@ the sprite is centred, what lies on it is centred too, and the background is exp
 Artboards with at least 80% of the area of the document's largest artboard are full screens (`screen.fill`). On smaller ones
 only tags anchor elements.
 
+### Gradient text
+
+Colour and gradient overlays have blend modes, opacities and their own coordinate systems. The exporter does not recompute them:
+it renders the text alone at about 160 px height (`NodeRenderingEngine`) and looks at the pixels inside the glyphs, leaving out
+the colour of outlines. `fitPaint` then finds the direction along which the colour depends on the position only, tries all
+angles down to 0.25°, and reduces the colours along it to a few stops. A text of one colour gets that colour. When no direction
+fits (97% of the pixels within 8/255), or the text has parts of different fill colours, it is baked.
+
 ### Text sizes
 
 Art text: glyph height × the scale of its base-to-spread transform; frame text uses the local-to-spread
@@ -159,6 +167,8 @@ it the element keeps its distance to the parent's top-left corner.
                "override": 29.2 },           // optional, px between lines: set on the characters, replaces the rest
   "paragraphSpacing": { "before": 0, "after": 12 },    // px
   "opacity": 1, "blend": "Normal",
+  "gradient": { "from": { "x", "y" }, "to": { "x", "y" },   // optional, replaces the colours of the runs; on the screen, px
+                "stops": [ { "at": 0, "colour": "#..." }, ... ] },
   "effects": [ { "type": "OuterShadow|OuterGlow|Outline|...", "opacity": 1, "blend": "...", "radius": 8,
                  "intensity": 0, "angle": 0.78, "offset": 6, "colour": "#...", "alignment": "Outside" } ] }
                                              // angle in radians; alignment only for strokes (Inside|Centre|Outside)
@@ -177,7 +187,7 @@ names and hierarchy path, which Unity recomputes on every import (explicit ident
 ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
 prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
 ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
-`CanvasGroup`, `AffinityCover`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+`CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
 
 Template contents:
 
@@ -209,6 +219,10 @@ Template contents:
   of frame text is lifted from the ascent to the cap height. Effects map to the TMP SDF material: outer shadow / glow
   → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
   units (`samplingPointSize / (gradientScale × fontSize)` per pixel).
+- **gradient** → a material with a ramp texture (keyword `AFFINITY_GRADIENT` of the text shader) and an `AffinityTextGradient`
+  component, which writes every vertex's position on the gradient into the second UV channel whenever TMP builds the mesh. The
+  gradient belongs to the rect, so it stays in place when code changes the text. TMP's own vertex gradient is not used: it
+  starts anew in every glyph and only has corner colours.
 - **Fonts**: Font Map assets (PostScript name → TMP font asset), then TMP assets named after the PostScript name or
   family, then a fallback with a warning. The font tools fill each font asset's weight table with the other weights of
   its family (read from the TTF/OTF `name` and `OS/2` tables), so `<font-weight=700>` uses the real bold typeface.
@@ -232,6 +246,6 @@ get different results for anything translucent. `AffinityGammaUIFeature` (URP 17
 ## Verification
 
 The repository's tools compare Affinity's `_preview.png` with a render of the imported prefab
-(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.75/255 (a choice screen with
-large cards) and 0.23/255 (a battle HUD over a painted scene); on the demo screens 1.24/255 and 1.35/255. The first screen was
-also measured in a Linear URP project: about the same with the gamma UI feature, more than twice as much without it.
+(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.84/255 (a choice screen with
+large cards) and 0.23/255 (a battle HUD over a painted scene); on the demo screens 1.35/255 each. A Linear URP project with
+the gamma UI feature gives the same within 0.03/255.

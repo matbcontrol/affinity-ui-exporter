@@ -21,7 +21,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(14, "affui")]
+    [ScriptedImporter(15, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -462,8 +462,9 @@ namespace AffinityUIExporter.Editor
             // between these letters ("DAY 2" comes out half as wide). The lost kerning is much smaller than that.
             if (runs.Any(r => Mathf.Abs(J.Num(r, "tracking")) > 0.01f)) tmp.fontFeatures = new List<UnityEngine.TextCore.OTL_FeatureTag>();
             tmp.alignment = Alignment(J.Str(e, "align", "Left"), isFrame);
+            var gradient = J.Obj(e, "gradient");
             string baseColour = BaseColour(runs);
-            tmp.color = ColorUtility.TryParseHtmlString(baseColour, out var colour) ? colour : Color.white;
+            tmp.color = gradient == null && ColorUtility.TryParseHtmlString(baseColour, out var colour) ? colour : Color.white; // a gradient has all colours in its ramp
             tmp.alpha *= J.Num(e, "opacity", 1f);
 
             if (tmp.font != null && tmp.font.faceInfo.pointSize > 0 && baseSize > 0f)
@@ -495,8 +496,48 @@ namespace AffinityUIExporter.Editor
             Material textMaterial = null;
             if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, baseSize, effects);
             if (textMaterial == null && tmp.font != null) textMaterial = PlainTextMaterial(tmp.font);
+            if (textMaterial != null && gradient != null) textMaterial = GradientMaterial(textMaterial, J.Arr(gradient, "stops"));
             if (textMaterial != null) tmp.fontSharedMaterial = textMaterial;
+            if (gradient != null)
+            {
+                var g = rt.gameObject.AddComponent<AffinityTextGradient>();
+                object a = J.Obj(gradient, "from"), b = J.Obj(gradient, "to");
+                g.from = new Vector2(J.Num(a, "x"), J.Num(a, "y")) - rect.position;
+                g.to = new Vector2(J.Num(b, "x"), J.Num(b, "y")) - rect.position;
+            }
             return rt;
+        }
+
+        // a copy of a text material with the colours of a gradient, see AffinityTextGradient
+        private Material GradientMaterial(Material source, List<object> stops)
+        {
+            if (stops == null || stops.Count == 0 || _textShader == null) return source;
+            string key = "gradient|" + source.GetInstanceID() + string.Concat(stops.Select(s => "|" + J.Num(s, "at").ToString("0.###", CultureInfo.InvariantCulture) + J.Str(s, "colour")));
+            if (_materials.TryGetValue(key, out var cached)) return cached;
+
+            const int Width = 64;
+            var ramp = new Texture2D(Width, 1, TextureFormat.RGBA32, false) { name = "Gradient ramp", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var px = new Color[Width];
+            for (int i = 0; i < Width; i++)
+            {
+                float at = i / (Width - 1f);
+                int next = stops.FindIndex(s => J.Num(s, "at") >= at);
+                if (next < 0) next = stops.Count - 1;
+                int previous = Mathf.Max(0, next - 1);
+                float t = Mathf.InverseLerp(J.Num(stops[previous], "at"), J.Num(stops[next], "at"), at);
+                px[i] = Color.Lerp(ParseColour(J.Str(stops[previous], "colour"), Color.white), ParseColour(J.Str(stops[next], "colour"), Color.white), t);
+            }
+            ramp.SetPixels(px);
+            ramp.Apply(false, false);
+
+            var m = new Material(source) { name = source.name + " Gradient" };
+            m.SetTexture("_AffinityRamp", ramp);
+            m.EnableKeyword("AFFINITY_GRADIENT");
+            string id = Unique("gradient-" + _materials.Count);
+            _ctx.AddObjectToAsset(id + "-ramp", ramp);
+            _ctx.AddObjectToAsset(id, m);
+            _materials[key] = m;
+            return m;
         }
 
         /// <summary>Margins that widen a text's rect by the blank space before the first and after the last glyph of its

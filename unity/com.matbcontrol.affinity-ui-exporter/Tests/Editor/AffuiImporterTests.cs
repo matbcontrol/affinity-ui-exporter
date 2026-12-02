@@ -358,6 +358,51 @@ namespace AffinityUIExporter.Editor.Tests
         }
 
         [Test]
+        public void GradientText_StaysLive_WithTheGradientOnItsRect()
+        {
+            var s = ScreenNamed("DemoScreen");
+            var e = ElementNamed(s, "Subtitle");
+            using (var layout = new LaidOut(s, DesignSize(s)))
+            {
+                var tmp = layout.Find(e).GetComponent<TextMeshProUGUI>();
+                Assert.That(tmp.text, Is.EqualTo("exported from Affinity"));
+                Assert.That((Color32)tmp.color, Is.EqualTo(new Color32(255, 255, 255, 255)), "the ramp has all colours");
+                var material = tmp.fontSharedMaterial;
+                Assert.That(material.IsKeywordEnabled("AFFINITY_GRADIENT"));
+
+                // the ramp has the colours of the file
+                var ramp = (Texture2D)material.GetTexture("_AffinityRamp");
+                var stops = J.Arr(J.Obj(e, "gradient"), "stops");
+                foreach (var (stop, texel) in new[] { (stops.First(), 0), (stops.Last(), ramp.width - 1) })
+                {
+                    ColorUtility.TryParseHtmlString(J.Str(stop, "colour"), out var expected);
+                    Color32 a = ramp.GetPixels32()[texel], b = expected;
+                    Assert.That(Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b), Is.LessThanOrEqualTo(3), $"{a}, expected {b}");
+                }
+
+                // code replaces the text: vertices still get their place on the rect's gradient
+                var gradient = tmp.GetComponent<AffinityTextGradient>();
+                foreach (string text in new[] { tmp.text, "7" })
+                {
+                    tmp.text = text;
+                    tmp.ForceMeshUpdate(true, true);
+                    var info = tmp.textInfo;
+                    var first = info.characterInfo[0];
+                    var rect = tmp.rectTransform.rect;
+                    for (int v = first.vertexIndex; v < first.vertexIndex + 4; v++)
+                    {
+                        Vector2 p = info.meshInfo[0].vertices[v];
+                        var fromTopLeft = new Vector2(p.x - rect.xMin, rect.yMax - p.y);
+                        var axis = gradient.to - gradient.from;
+                        float expected = Vector2.Dot(fromTopLeft - gradient.from, axis) / axis.sqrMagnitude;
+                        Assert.That(tmp.mesh.uv2[v].x, Is.EqualTo(expected).Within(0.001f), $"\"{text}\", vertex {v}");
+                    }
+                    Assert.That(tmp.mesh.uv2[first.vertexIndex].x, Is.Not.EqualTo(tmp.mesh.uv2[first.vertexIndex + 1].x).Within(0.1f), "the gradient runs from top to bottom");
+                }
+            }
+        }
+
+        [Test]
         public void ArtText_PutsItsVisibleGlyphsOnTheRect()
         {
             // the rect from Affinity starts at the first visible pixel, TMP starts a line with the glyph's side bearing

@@ -120,8 +120,10 @@ namespace AffinityUIExporter.Editor
                 Object.DestroyImmediate(staleCover);
                 CopyLayout(src.transform, dst.transform);
             }
+            if (!src.TryGetComponent<AffinityTextGradient>(out _) && dst.TryGetComponent<AffinityTextGradient>(out var staleGradient))
+                Object.DestroyImmediate(staleGradient); // before a text that became a sprite loses its TMP component
 
-            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityNode) }))
+            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityTextGradient), typeof(AffinityNode) }))
             {
                 bool inDesign = src.TryGetComponent(type, out var s);
                 bool present = dst.TryGetComponent(type, out var d);
