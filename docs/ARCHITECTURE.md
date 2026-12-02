@@ -26,12 +26,14 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    fill baked as the bottom layer); without artboards the spread is one screen. Then, per screen:
    **walk** the visible layers from bottom to top.
 2. **Classify** every layer:
-   - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline) and whose
-     blend mode is Normal. Tags `[live]` / `[bake]` override.
-   - **Group** kept as a container: a group with live text inside and no effects, masks, adjustments or non-normal
-     blend. Otherwise the group is baked whole.
-   - **Mock-up**: `[mock]`, or a raster at the bottom covering at least 90% of the screen. Exported to `_assets~` as a
-     reference only.
+   - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline, and overlays that
+     end in one colour or a linear gradient) and whose blend mode is Normal. Tags `[live]` / `[bake]` override.
+   - **Group** kept as a container: a group with live text inside, tagged `[split]`, or with Add / Screen / Multiply layers
+     (groups pass blending through by default, so these layers blend with what is below the group), and without effects,
+     masks, adjustments or a non-normal blend. Otherwise the group is baked whole. The SDK does not tell whether a group
+     passes blending through.
+   - **Mock-up**: `[mock]`, or the painted scene behind the UI (below). Exported to `_assets~` as a reference only, the
+     scene as one picture with its blend modes.
    - Everything else is **decoration**: consecutive decoration layers are merged into one **bake run** (per anchor, see
      below). A layer with a `[9slice]` tag is a run of its own.
 3. **Blend modes**: Normal, Add, Screen and Multiply runs are kept separate and blended by the Unity shader.
@@ -43,13 +45,29 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    as Normal.
    Exporting a selection renders these modes as Normal, so runs containing them are rendered as the whole spread with
    every other layer hidden for the moment of the export (visibility is restored); the importer trims the borders.
-4. **Bake** each run: the run's layers become the document selection, and the union of their exact visible boxes,
-   snapped outwards to whole pixels, is exported as PNG at `bakeScale`. The user's selection is restored afterwards.
+4. **Bake** each run: the run's layers become the document selection, and the union of their exact visible boxes is
+   exported as PNG at `bakeScale`. Affinity fits this area into the PNG exactly, also when it starts between pixels, so the
+   rect in the file is fractional too; the PNG gets the closest whole size. The user's selection is restored afterwards.
 5. **Ids**: each exported element gets a persistent id from the layer tag `unity.id`; missing or duplicated ids are
    generated and written back in one undo step.
 6. **Fonts**: every font used by live or baked text is checked against the fonts Affinity can see; missing fonts are
    reported as errors.
 7. **Write** `<Doc>.affui` and `_preview.png` (the whole spread, for visual comparison).
+
+### The scene behind the UI
+
+Designers draw game UI over a screenshot or a painted scene, with fog, light and darkening on top of it, and often keep older
+versions of the UI underneath. A *painting* is a raster, image or adjustment layer covering at least 90% of the screen, or a
+group of such layers in which each covers at least a quarter of it; a HUD painted in pixels consists of smaller layers. Small
+renders (`NodeRenderingEngine`, a few milliseconds each, no undo step) tell how much of the screen a painting really fills and
+how much of it is opaque. From the bottom up, the scene is:
+
+1. the paintings in a row, up to the last one that fills at least half of the screen. A sparse painting between others is an
+   effect (light rays); at the end of the row it may be a frame or a HUD in one picture, and is exported;
+2. everything below an opaque painting further up (at least 95% of the screen, Normal blend), and the row that starts there.
+
+When an opaque painting is the topmost layer, it is a reference picture laid over the UI: it is skipped with a warning, and the
+layers below it are exported. The rules are in `sceneEnd` and tested by `tools/test-anchors.mjs`.
 
 ### Anchors
 
@@ -76,6 +94,14 @@ the sprite is centred, what lies on it is centred too, and the background is exp
 
 Artboards with at least 80% of the area of the document's largest artboard are full screens (`screen.fill`). On smaller ones
 only tags anchor elements.
+
+### Gradient text
+
+Colour and gradient overlays have blend modes, opacities and their own coordinate systems. The exporter does not recompute them:
+it renders the text alone at about 160 px height (`NodeRenderingEngine`) and looks at the pixels inside the glyphs, leaving out
+the colour of outlines. `fitPaint` then finds the direction along which the colour depends on the position only, tries all
+angles down to 0.25°, and reduces the colours along it to a few stops. A text of one colour gets that colour. When no direction
+fits (97% of the pixels within 8/255), or the text has parts of different fill colours, it is baked.
 
 ### Text sizes
 
@@ -137,9 +163,12 @@ it the element keeps its distance to the parent's top-left corner.
   "runs": [ { "text": "...", "font": { "ps": "...", "family": "...", "weight": 700, "italic": false },
               "size": 42, "tracking": 0, "colour": "#..." } ],
   "align": "Left|Centre|Right|JustifyLeft|...",
-  "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true },
+  "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true,
+               "override": 29.2 },           // optional, px between lines: set on the characters, replaces the rest
   "paragraphSpacing": { "before": 0, "after": 12 },    // px
   "opacity": 1, "blend": "Normal",
+  "gradient": { "from": { "x", "y" }, "to": { "x", "y" },   // optional, replaces the colours of the runs; on the screen, px
+                "stops": [ { "at": 0, "colour": "#..." }, ... ] },
   "effects": [ { "type": "OuterShadow|OuterGlow|Outline|...", "opacity": 1, "blend": "...", "radius": 8,
                  "intensity": 0, "angle": 0.78, "offset": 6, "colour": "#...", "alignment": "Outside" } ] }
                                              // angle in radians; alignment only for strokes (Inside|Centre|Outside)
@@ -158,7 +187,7 @@ names and hierarchy path, which Unity recomputes on every import (explicit ident
 ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
 prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
 ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
-`CanvasGroup`, `AffinityCover`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+`CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
 
 Template contents:
 
@@ -180,12 +209,20 @@ Template contents:
   `Image` is `Sliced`. The result equals the original at the design size, also between pixels. Axes that are uniform
   from edge to edge need no border. Sprites with `cover` are only cut on such axes. Borders given in the file are used as
   they are, corrected for trimmed transparency, and the middle is cut only where it is uniform.
-- **text** → `TextMeshProUGUI` with the first run's font. Runs become rich text (`<color>`, `<size>`, `<cspace>`,
-  `<font-weight>` and `<i>` for runs of another weight or style of the same family); art text does not wrap and is
-  centred on its box, frame text wraps inside the frame. Paragraph spacing maps to `paragraphSpacing`; the first line
+- **text** → `TextMeshProUGUI` with the first run's font, size, colour and tracking as properties. Runs of another style
+  become rich text (`<color>`, `<size>`, `<cspace>`, `<font-weight>` and `<i>` for another weight or style of the same
+  family); art text does not wrap, frame text wraps inside the frame. The box of art text is that of its visible glyphs, while
+  TMP aligns lines with the blank space beside them, so negative margins add the side bearings of the first and last glyph
+  (read from the source font). Leading becomes `lineSpacing` relative to the font's line height. Text with tracking has
+  kerning turned off: the kerning pairs of dynamic font assets can carry garbage lookup flags, which make TMP ignore the
+  character spacing between them. Paragraph spacing maps to `paragraphSpacing`; the first line
   of frame text is lifted from the ascent to the cap height. Effects map to the TMP SDF material: outer shadow / glow
   → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
   units (`samplingPointSize / (gradientScale × fontSize)` per pixel).
+- **gradient** → a material with a ramp texture (keyword `AFFINITY_GRADIENT` of the text shader) and an `AffinityTextGradient`
+  component, which writes every vertex's position on the gradient into the second UV channel whenever TMP builds the mesh. The
+  gradient belongs to the rect, so it stays in place when code changes the text. TMP's own vertex gradient is not used: it
+  starts anew in every glyph and only has corner colours.
 - **Fonts**: Font Map assets (PostScript name → TMP font asset), then TMP assets named after the PostScript name or
   family, then a fallback with a warning. The font tools fill each font asset's weight table with the other weights of
   its family (read from the TTF/OTF `name` and `OS/2` tables), so `<font-weight=700>` uses the real bold typeface.
@@ -209,5 +246,6 @@ get different results for anything translucent. `AffinityGammaUIFeature` (URP 17
 ## Verification
 
 The repository's tools compare Affinity's `_preview.png` with a render of the imported prefab
-(`unity/harness`, `tools/png-compare.mjs`). On the screen the tool was developed with (3840×2160): mean difference
-1.06/255 in a Gamma project and 1.05/255 in a Linear URP project with the gamma UI feature (2.38/255 without it).
+(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.84/255 (a choice screen with
+large cards) and 0.23/255 (a battle HUD over a painted scene); on the demo screens 1.35/255 each. A Linear URP project with
+the gamma UI feature gives the same within 0.03/255.

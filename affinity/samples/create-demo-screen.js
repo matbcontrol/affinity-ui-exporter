@@ -1,11 +1,10 @@
 // Creates the sample document of Unity UI Exporter for Affinity: two artboards, "DemoScreen" and "DemoPopup", each
 // exported as its own screen.
 //
-// The document exercises the exporter's rules: live text with effects TextMeshPro can reproduce, text that must be
-// baked (gradient overlay), frame text with coloured, bold and italic runs and paragraph spacing, Add / Multiply /
+// The document exercises the exporter's rules: live text with effects TextMeshPro can reproduce and with gradients, frame text with coloured, bold and italic runs and paragraph spacing, Add / Multiply /
 // Overlay blend modes, a group kept as a container (button with a live label), a group baked whole (badge with an
 // effect), an artboard fill, elements anchored to the corners and edges of the screen (a HUD group, corner decoration, a
-// bar that stretches), 9-sliced panels, and [mock] / [bake] / [stretch:x] / [9slice:28] layer tags. Its export is the package sample and the fixture of the
+// bar that stretches), 9-sliced panels, a group whose layers become separate objects, and [mock] / [bake] / [stretch:x] / [9slice:28] / [split] layer tags. Its export is the package sample and the fixture of the
 // importer tests.
 //
 // Run inside Affinity 3.3+ (Scripts panel, or `node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js`).
@@ -50,6 +49,16 @@ function gradient(stops, { x, y, width, height }) {
   const g = Gradient.create(stops.map(([c, at]) => new ColourStop(c, at)));
   const xf = Transform.createTranslate(x, y).multiply(Transform.createScale(width, height));
   return FillDescriptor.create(GradientFill.create(g, GradientFillType.Linear), true, xf, Common.BlendMode.Normal, false);
+}
+
+// vertical gradient overlay of a text; effects place their gradients in units of the text's height, from its baseline up
+function gradientOverlay(node, bottomColour, topColour) {
+  const g = Gradient.create([new ColourStop(bottomColour, 0), new ColourStop(topColour, 1)]);
+  const xf = Transform.createRotate(-Math.PI / 2).multiply(Transform.createScale(0.83, 1));
+  const fx = GradientOverlayLayerEffect.create();
+  fx.enabled = true;
+  fx.fillDescriptor = FillDescriptor.create(GradientFill.create(g, GradientFillType.Linear), true, xf, Common.BlendMode.Normal, false);
+  run(DocumentCommand.createSetGradientOverlayLayerEffect(sel(node), fx, 0));
 }
 
 // ---------------------------------------------------------------- document
@@ -215,12 +224,9 @@ if (doc) {
     run(DocumentCommand.createSetBlendMode(sel(n), Common.BlendMode.Add));
   });
 
-  step('subtitle (gradient overlay, baked)', () => {
+  step('subtitle (gradient overlay)', () => {
     const n = artText('Subtitle', [{ text: 'exported from Affinity', size: 40, bold: false, colour: rgba(255, 255, 255) }], [W / 2, 380], { align: ParagraphAlignXType.Centre });
-    const fx = GradientOverlayLayerEffect.create();
-    fx.enabled = true;
-    fx.fillDescriptor = gradient([[rgba(255, 200, 90), 0], [rgba(255, 90, 140), 1]], n.spreadBaseBox);
-    run(DocumentCommand.createSetGradientOverlayLayerEffect(sel(n), fx, 0));
+    gradientOverlay(n, rgba(255, 90, 140), rgba(255, 220, 110));
   });
 
   step('body (frame text)', () => {
@@ -272,12 +278,18 @@ if (doc) {
     outerShadow(n, { radius: 6, offset: 2, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.5 });
   });
 
+  step('slots [split] (one object per slot)', () => {
+    const slots = container('Slots [split]');
+    for (let i = 0; i < 3; i++) shape('Slot ' + (i + 1), roundedRect(72, 72, 14), [170 + i * 84, H - 150, 72, 72], solid(rgba(20, 24, 46, 220)), slots);
+  });
+
   step('HUD (group spread over the screen)', () => {
     const hud = container('HUD');
     const coins = add(ContainerNodeDefinition.create('Coins'), hud);
     shape('Coins background', roundedRect(240, 64, 32), [40, 36, 240, 64], solid(rgba(20, 24, 46, 220)), coins);
     shape('Coin', ShapeEllipse.create(), [50, 46, 44, 44], solid(rgba(255, 200, 70)), coins);
-    artText('Coins amount', [{ text: '1 250', size: 34, bold: true, colour: rgba(255, 244, 214) }], [112, 80], {}, coins);
+    const amount = artText('Coins amount', [{ text: '1 250', size: 34, bold: true, colour: rgba(255, 244, 214) }], [112, 80], {}, coins);
+    gradientOverlay(amount, rgba(255, 190, 70), rgba(255, 250, 230));
     const menu = add(ContainerNodeDefinition.create('Menu button'), hud);
     shape('Menu background', roundedRect(64, 64, 20), [W - 104, 36, 64, 64], solid(rgba(20, 24, 46, 220)), menu);
     for (const y of [54, 66, 78]) shape('Menu line', ShapeRectangle.create(), [W - 88, y, 32, 4], solid(rgba(255, 244, 214)), menu);

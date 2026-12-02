@@ -8,6 +8,7 @@ using TMPro;
 using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEngine;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.UI;
 
 namespace AffinityUIExporter.Editor
@@ -20,7 +21,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(12, "affui")]
+    [ScriptedImporter(15, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -54,6 +55,7 @@ namespace AffinityUIExporter.Editor
             _ctx = ctx;
             _materials.Clear();
             _fontCache.Clear();
+            _glyphs.Clear();
             _usedIdentifiers.Clear();
 
             var data = MiniJson.Parse(File.ReadAllText(ctx.assetPath, Encoding.UTF8)) as Dictionary<string, object>;
@@ -261,10 +263,12 @@ namespace AffinityUIExporter.Editor
 
             if (trim && TryTrim(tex, out var cropped, out RectInt crop))
             {
+                // crop is in texture pixels; layout is in document pixels with Y down. The texture covers exactly the rect,
+                // which can have a fractional size, so the scale is a little off the bake scale.
+                float sx = rect.width / tex.width, sy = rect.height / tex.height;
                 DestroyImmediate(tex);
                 tex = cropped;
-                // crop is in texture pixels at bake scale; layout is in document pixels with Y down
-                rect = new Rect(rect.x + crop.x / scale, rect.y + crop.yMaxFromTop / scale, crop.width / scale, crop.height / scale);
+                rect = new Rect(rect.x + crop.x * sx, rect.y + crop.yMaxFromTop * sy, crop.width * sx, crop.height * sy);
             }
 
             var anchor = Anchor.Read(e);
@@ -454,13 +458,17 @@ namespace AffinityUIExporter.Editor
             tmp.textWrappingMode = isFrame ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
             tmp.overflowMode = TextOverflowModes.Overflow;
             tmp.characterSpacing = tracking * 100f; // Affinity tracking is in em, TMP in em/100
+            // Dynamic font assets can hold garbage flags in their kerning pairs, which make TMP drop the character spacing
+            // between these letters ("DAY 2" comes out half as wide). The lost kerning is much smaller than that.
+            if (runs.Any(r => Mathf.Abs(J.Num(r, "tracking")) > 0.01f)) tmp.fontFeatures = new List<UnityEngine.TextCore.OTL_FeatureTag>();
             tmp.alignment = Alignment(J.Str(e, "align", "Left"), isFrame);
-            tmp.color = Color.white;
-            tmp.alpha = J.Num(e, "opacity", 1f);
+            var gradient = J.Obj(e, "gradient");
+            string baseColour = BaseColour(runs);
+            tmp.color = gradient == null && ColorUtility.TryParseHtmlString(baseColour, out var colour) ? colour : Color.white; // a gradient has all colours in its ramp
+            tmp.alpha *= J.Num(e, "opacity", 1f);
 
-            var leading = J.Obj(e, "leading");
-            float rel = J.Num(leading, "relative", 1f);
-            if (leading != null && Mathf.Abs(rel - 1f) > 0.001f) tmp.lineSpacing = (rel - 1f) * 100f;
+            if (tmp.font != null && tmp.font.faceInfo.pointSize > 0 && baseSize > 0f)
+                tmp.lineSpacing = LineSpacing(J.Obj(e, "leading"), baseSize, tmp.font.faceInfo.lineHeight / tmp.font.faceInfo.pointSize);
 
             // Affinity space before/after a paragraph is in px; TMP paragraphSpacing is in em/100 between paragraphs
             var spacing = J.Obj(e, "paragraphSpacing");
@@ -476,18 +484,163 @@ namespace AffinityUIExporter.Editor
                 float lift = (face.ascentLine - face.capLine) * k;
                 if (face.capLine > 0f && lift > 0f) tmp.margin = new Vector4(0f, -lift, 0f, 0f);
             }
+            // Art text: the rect is the box of the visible glyphs, TMP aligns lines with the space on both sides of them.
+            if (!isFrame) tmp.margin = SideBearings(runs, tmp.font, J.Str(e, "align", "Left"));
 
             var families = runs.Select(r => J.Str(J.Obj(r, "font"), "family")).Where(x => x != null).Distinct().ToList();
             if (families.Count > 1)
                 _ctx.LogImportWarning($"Text '{J.Str(e, "name")}' mixes font families ({string.Join(", ", families)}); TextMeshPro draws it with {family}.");
-            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first));
+            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first), baseColour);
 
             var effects = J.Arr(e, "effects");
             Material textMaterial = null;
             if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, baseSize, effects);
             if (textMaterial == null && tmp.font != null) textMaterial = PlainTextMaterial(tmp.font);
+            if (textMaterial != null && gradient != null) textMaterial = GradientMaterial(textMaterial, J.Arr(gradient, "stops"));
             if (textMaterial != null) tmp.fontSharedMaterial = textMaterial;
+            if (gradient != null)
+            {
+                var g = rt.gameObject.AddComponent<AffinityTextGradient>();
+                object a = J.Obj(gradient, "from"), b = J.Obj(gradient, "to");
+                g.from = new Vector2(J.Num(a, "x"), J.Num(a, "y")) - rect.position;
+                g.to = new Vector2(J.Num(b, "x"), J.Num(b, "y")) - rect.position;
+            }
             return rt;
+        }
+
+        // a copy of a text material with the colours of a gradient, see AffinityTextGradient
+        private Material GradientMaterial(Material source, List<object> stops)
+        {
+            if (stops == null || stops.Count == 0 || _textShader == null) return source;
+            string key = "gradient|" + source.GetInstanceID() + string.Concat(stops.Select(s => "|" + J.Num(s, "at").ToString("0.###", CultureInfo.InvariantCulture) + J.Str(s, "colour")));
+            if (_materials.TryGetValue(key, out var cached)) return cached;
+
+            const int Width = 64;
+            var ramp = new Texture2D(Width, 1, TextureFormat.RGBA32, false) { name = "Gradient ramp", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            var px = new Color[Width];
+            for (int i = 0; i < Width; i++)
+            {
+                float at = i / (Width - 1f);
+                int next = stops.FindIndex(s => J.Num(s, "at") >= at);
+                if (next < 0) next = stops.Count - 1;
+                int previous = Mathf.Max(0, next - 1);
+                float t = Mathf.InverseLerp(J.Num(stops[previous], "at"), J.Num(stops[next], "at"), at);
+                px[i] = Color.Lerp(ParseColour(J.Str(stops[previous], "colour"), Color.white), ParseColour(J.Str(stops[next], "colour"), Color.white), t);
+            }
+            ramp.SetPixels(px);
+            ramp.Apply(false, false);
+
+            var m = new Material(source) { name = source.name + " Gradient" };
+            m.SetTexture("_AffinityRamp", ramp);
+            m.EnableKeyword("AFFINITY_GRADIENT");
+            string id = Unique("gradient-" + _materials.Count);
+            _ctx.AddObjectToAsset(id + "-ramp", ramp);
+            _ctx.AddObjectToAsset(id, m);
+            _materials[key] = m;
+            return m;
+        }
+
+        /// <summary>Margins that widen a text's rect by the blank space before the first and after the last glyph of its
+        /// lines, so that TMP, which aligns lines by the glyphs' advances, puts the visible glyphs on the rect.</summary>
+        private Vector4 SideBearings(List<object> runs, TMP_FontAsset baseFont, string align)
+        {
+            // per line: space before the first visible glyph, after the last one, length
+            var lines = new List<(float left, float right, int length)>();
+            float left = 0f, right = 0f;
+            int length = 0;
+            bool started = false;
+            void EndLine()
+            {
+                if (started) lines.Add((left, right, length));
+                left = right = 0f;
+                length = 0;
+                started = false;
+            }
+            foreach (var run in runs)
+            {
+                // other weights of the family, when they are known already; the difference is small
+                if (!_fontCache.TryGetValue(J.Str(J.Obj(run, "font"), "ps", ""), out var font) || font == null) font = baseFont;
+                float size = J.Num(run, "size"), tracking = J.Num(run, "tracking");
+                foreach (char c in (J.Str(run, "text", "") ?? "").Replace("\r\n", "\n"))
+                {
+                    if (c == '\n' || c == '\r' || c == (char)0x2028 || c == (char)0x2029) { EndLine(); continue; }
+                    if (!TryGetGlyph(font, c, out var m)) continue;
+                    length++;
+                    if (m.width <= 0f) // a space
+                    {
+                        if (!started) left += (m.horizontalAdvance + tracking) * size;
+                        continue;
+                    }
+                    if (!started) left += m.horizontalBearingX * size;
+                    started = true;
+                    right = (m.horizontalAdvance - m.horizontalBearingX - m.width) * size;
+                }
+            }
+            EndLine();
+            if (lines.Count == 0) return Vector4.zero;
+            // the box starts where the line that reaches furthest does; centred lines are as wide as the longest one
+            bool centred = align == "Centre" || align == "JustifyCentre";
+            var longest = lines.OrderByDescending(l => l.length).First();
+            return new Vector4(-(centred ? longest.left : lines.Min(l => l.left)), 0f, -(centred ? longest.right : lines.Min(l => l.right)), 0f);
+        }
+
+        private readonly Dictionary<(TMP_FontAsset, char), UnityEngine.TextCore.GlyphMetrics?> _glyphs = new Dictionary<(TMP_FontAsset, char), UnityEngine.TextCore.GlyphMetrics?>();
+
+        // metrics in em; read from the source font, so that the atlas of a dynamic font asset does not change on import
+        private bool TryGetGlyph(TMP_FontAsset font, char c, out UnityEngine.TextCore.GlyphMetrics metrics)
+        {
+            metrics = default;
+            if (font == null || font.faceInfo.pointSize <= 0) return false;
+            if (!_glyphs.TryGetValue((font, c), out var cached))
+            {
+                UnityEngine.TextCore.Glyph glyph = null;
+                if (font.characterLookupTable != null && font.characterLookupTable.TryGetValue(c, out var character)) glyph = character.glyph;
+                if (glyph == null && font.sourceFontFile != null)
+                {
+                    FontEngine.InitializeFontEngine();
+                    if (FontEngine.LoadFontFace(font.sourceFontFile, (int)font.faceInfo.pointSize) == FontEngineError.Success)
+                        FontEngine.TryGetGlyphWithUnicodeValue(c, GlyphLoadFlags.LOAD_NO_HINTING | GlyphLoadFlags.LOAD_NO_BITMAP, out glyph);
+                }
+                if (glyph != null)
+                {
+                    var m = glyph.metrics;
+                    float em = 1f / font.faceInfo.pointSize;
+                    cached = new UnityEngine.TextCore.GlyphMetrics(m.width * em, m.height * em, m.horizontalBearingX * em, m.horizontalBearingY * em, m.horizontalAdvance * em);
+                }
+                _glyphs[(font, c)] = cached;
+            }
+            metrics = cached ?? default;
+            return cached.HasValue;
+        }
+
+        /// <summary>Distance between lines as TextMeshPro's lineSpacing: what Affinity's leading adds to the font's own line
+        /// height, in em/100. <paramref name="ideal"/> is that line height in em.</summary>
+        internal static float LineSpacing(object leading, float size, float ideal)
+        {
+            if (leading == null) return 0f;
+            float relative = J.Num(leading, "relative", 1f), absolute = J.Num(leading, "absolute") / size, lines = J.Num(leading, "override") / size;
+            if (lines <= 0f)
+            {
+                switch (J.Str(leading, "type"))
+                {
+                    case "RelativeToHeight": lines = relative; break;
+                    case "ExactlyAbsolute": lines = absolute; break;
+                    case "AtLeastAbsolute": lines = Mathf.Max(ideal, absolute); break;
+                    default: lines = relative * ideal; break;
+                }
+            }
+            float spacing = (lines - ideal) * 100f;
+            return lines <= 0f || Mathf.Abs(spacing) < 0.1f ? 0f : spacing;
+        }
+
+        // The colour goes into the component, so it stays when code replaces the text; only runs of other colours use tags.
+        // TMP limits the alpha of tags to the component's, so texts with different alphas keep white there and use tags.
+        internal static string BaseColour(List<object> runs)
+        {
+            var colours = runs.Select(r => J.Str(r, "colour")).ToList();
+            string first = colours.FirstOrDefault();
+            string Alpha(string c) => c != null && c.Length == 9 ? c.Substring(7).ToLowerInvariant() : "ff";
+            return first != null && colours.All(c => c == null || Alpha(c) == Alpha(first)) ? first : "#ffffffff";
         }
 
         /// <summary>Font weight of a run (100-900): exported by the exporter, or guessed from the PostScript name.</summary>
@@ -518,7 +671,7 @@ namespace AffinityUIExporter.Editor
 
         // Runs become rich text. Weight / italic changes inside a text use <font-weight> / <i>: TextMeshPro takes the
         // matching typeface from the font asset's weight table (see AffuiFontTools.LinkFontFamilies) or synthesises it.
-        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false)
+        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false, string baseColour = null)
         {
             var sb = new StringBuilder();
             foreach (var run in runs)
@@ -526,6 +679,7 @@ namespace AffinityUIExporter.Editor
                 string text = (J.Str(run, "text", "") ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace((char)0x2029, '\n').Replace((char)0x2028, '\n');
                 if (text.Length == 0) continue;
                 string colour = J.Str(run, "colour");
+                if (string.Equals(colour, baseColour, StringComparison.OrdinalIgnoreCase)) colour = null;
                 float size = J.Num(run, "size", baseSize);
                 float tracking = J.Num(run, "tracking", baseTracking);
                 bool sizeTag = Mathf.Abs(size - baseSize) > 0.05f;
@@ -538,7 +692,9 @@ namespace AffinityUIExporter.Editor
                 if (italicTag) sb.Append("<i>");
                 if (sizeTag) sb.Append("<size=").Append(size.ToString("0.##", CultureInfo.InvariantCulture)).Append('>');
                 if (spaceTag) sb.Append("<cspace=").Append((tracking - baseTracking).ToString("0.###", CultureInfo.InvariantCulture)).Append("em>");
-                sb.Append("<noparse>").Append(text.Replace("</noparse>", "</ noparse>")).Append("</noparse>");
+                // only text that could be read as a tag needs protection
+                if (text.IndexOf('<') >= 0) sb.Append("<noparse>").Append(text.Replace("</noparse>", "</ noparse>")).Append("</noparse>");
+                else sb.Append(text);
                 if (spaceTag) sb.Append("</cspace>");
                 if (sizeTag) sb.Append("</size>");
                 if (italicTag) sb.Append("</i>");

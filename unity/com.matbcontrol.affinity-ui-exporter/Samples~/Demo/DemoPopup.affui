@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T22:09:11.029Z",
+ "exportedAt": "2026-12-02T23:04:28.705Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -44,7 +44,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "u62bbe3888e57",
+   "id": "ue8e2ca8ed283",
    "name": "DemoPopup background",
    "rect": {
     "x": 0,
@@ -62,7 +62,7 @@
   },
   {
    "kind": "bake",
-   "id": "u0e05f3c54987",
+   "id": "u5bdc64c34d54",
    "name": "Popup panel",
    "rect": {
     "x": 50,
@@ -86,7 +86,7 @@
   },
   {
    "kind": "text",
-   "id": "u066ac8836445",
+   "id": "ub720ad438f28",
    "name": "Popup title",
    "rect": {
     "x": 358.88671875,
@@ -127,7 +127,7 @@
   },
   {
    "kind": "text",
-   "id": "ud752cf6a7942",
+   "id": "u4405dcf84f94",
    "name": "Popup body",
    "rect": {
     "x": 160,
@@ -240,13 +240,13 @@
   },
   {
    "kind": "group",
-   "id": "u3fbd0f234e9e",
+   "id": "u379786786e62",
    "name": "OK button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "ubcd1fd9be002",
+     "id": "ud9aa7100631a",
      "name": "OK button background",
      "rect": {
       "x": 360,
@@ -264,7 +264,7 @@
     },
     {
      "kind": "text",
-     "id": "ufe68a1455e26",
+     "id": "uda33eac197ae",
      "name": "OK button label",
      "rect": {
       "x": 455.17578125,

@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T22:09:10.058Z",
+ "exportedAt": "2026-12-02T23:04:27.766Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -41,15 +41,15 @@
   {
    "ps": "Roboto-Regular",
    "family": "Roboto",
-   "live": 2,
-   "baked": 2,
+   "live": 3,
+   "baked": 1,
    "installed": true
   }
  ],
  "root": [
   {
    "kind": "bake",
-   "id": "u46c962fd5575",
+   "id": "uba73c8b605d1",
    "name": "Background",
    "rect": {
     "x": 0,
@@ -72,7 +72,7 @@
   },
   {
    "kind": "bake",
-   "id": "u47ffb5caf5c9",
+   "id": "uc27656b0c46a",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -98,7 +98,7 @@
   },
   {
    "kind": "bake",
-   "id": "u7e273b98807b",
+   "id": "u0897e81dbc74",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -120,7 +120,7 @@
   },
   {
    "kind": "text",
-   "id": "udf21f242658a",
+   "id": "u35d63702ec8d",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -176,7 +176,7 @@
   },
   {
    "kind": "bake",
-   "id": "u2f90472acf11",
+   "id": "uef47ca6c6885",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -197,22 +197,77 @@
    }
   },
   {
-   "kind": "bake",
-   "id": "u9e968afcc173",
+   "kind": "text",
+   "id": "ud7c274a0361d",
    "name": "Subtitle",
    "rect": {
-    "x": 768,
-    "y": 349,
-    "w": 385,
-    "h": 40
+    "x": 768.662109375,
+    "y": 349.58984375,
+    "w": 384.00390625,
+    "h": 38.9453125
    },
-   "image": "005_Subtitle.png",
-   "blend": "Normal",
-   "opacity": 1,
-   "sources": [
-    "/Subtitle"
+   "textKind": "art",
+   "text": "exported from Affinity",
+   "runs": [
+    {
+     "text": "exported from Affinity",
+     "font": {
+      "ps": "Roboto-Regular",
+      "family": "Roboto",
+      "weight": 400,
+      "italic": false
+     },
+     "size": 40,
+     "tracking": 0,
+     "colour": "#ffffffff"
+    }
    ],
-   "scale": 1,
+   "align": "Centre",
+   "leading": {
+    "type": "RelativeToIdeal",
+    "relative": 1,
+    "absolute": 0,
+    "modern": true
+   },
+   "paragraphSpacing": {
+    "before": 0,
+    "after": 0
+   },
+   "opacity": 1,
+   "blend": "Normal",
+   "effects": [],
+   "gradient": {
+    "from": {
+     "x": 960.6640625,
+     "y": 350.1983642578125
+    },
+    "to": {
+     "x": 960.6640625,
+     "y": 387.9266357421875
+    },
+    "stops": [
+     {
+      "at": 0,
+      "colour": "#ffdc6eff"
+     },
+     {
+      "at": 0.068,
+      "colour": "#ffdc6eff"
+     },
+     {
+      "at": 0.097,
+      "colour": "#ffd96fff"
+     },
+     {
+      "at": 0.929,
+      "colour": "#ff5a8cff"
+     },
+     {
+      "at": 1,
+      "colour": "#ff5a8cff"
+     }
+    ]
+   },
    "anchor": {
     "x": "center",
     "y": "middle"
@@ -220,7 +275,7 @@
   },
   {
    "kind": "text",
-   "id": "u2cdf4ee6b4e5",
+   "id": "u8622e4cfd9b5",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -289,13 +344,13 @@
   },
   {
    "kind": "group",
-   "id": "u1788231f2424",
+   "id": "u369090d2eaf5",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "ueb7d97b1b37e",
+     "id": "u3f239dc6ea18",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -303,7 +358,7 @@
       "w": 380,
       "h": 116
      },
-     "image": "006_Button_background.png",
+     "image": "005_Button_background.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -313,7 +368,7 @@
     },
     {
      "kind": "text",
-     "id": "u810aa3b2a4cc",
+     "id": "u167229865626",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -375,7 +430,7 @@
   },
   {
    "kind": "bake",
-   "id": "ua8bf851adaf3",
+   "id": "u5e2a643ce50b",
    "name": "Badge",
    "rect": {
     "x": 1316,
@@ -383,7 +438,7 @@
     "w": 218,
     "h": 218
    },
-   "image": "007_Badge.png",
+   "image": "006_Badge.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -397,15 +452,15 @@
   },
   {
    "kind": "bake",
-   "id": "u9ed24bd940a7",
+   "id": "ubc3d440ed8ea",
    "name": "Footer + Corner right",
    "rect": {
-    "x": 1671,
+    "x": 1671.082,
     "y": 970,
-    "w": 289,
+    "w": 288.918,
     "h": 150
    },
-   "image": "008_Footer_Corner_right.png",
+   "image": "007_Footer_Corner_right.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -420,7 +475,7 @@
   },
   {
    "kind": "bake",
-   "id": "ucddc2e276227",
+   "id": "uaffd339636d8",
    "name": "Corner left",
    "rect": {
     "x": -40,
@@ -428,7 +483,7 @@
     "w": 150,
     "h": 150
    },
-   "image": "009_Corner_left.png",
+   "image": "008_Corner_left.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -442,7 +497,7 @@
   },
   {
    "kind": "bake",
-   "id": "u1183337c733e",
+   "id": "udb5f8e84679a",
    "name": "Bottom bar",
    "rect": {
     "x": 154,
@@ -450,7 +505,7 @@
     "w": 1612,
     "h": 48
    },
-   "image": "010_Bottom_bar.png",
+   "image": "009_Bottom_bar.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -464,19 +519,91 @@
   },
   {
    "kind": "group",
-   "id": "u6954d2173d1a",
+   "id": "u918e285a714f",
+   "name": "Slots",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "u52475d65faef",
+     "name": "Slot 1",
+     "rect": {
+      "x": 170,
+      "y": 930,
+      "w": 72,
+      "h": 72
+     },
+     "image": "010_Slot_1.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Slots [split]/Slot 1"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "bake",
+     "id": "u03e2c956e09e",
+     "name": "Slot 2",
+     "rect": {
+      "x": 254,
+      "y": 930,
+      "w": 72,
+      "h": 72
+     },
+     "image": "011_Slot_2.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Slots [split]/Slot 2"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "bake",
+     "id": "u9f77e0f8d37c",
+     "name": "Slot 3",
+     "rect": {
+      "x": 338,
+      "y": 930,
+      "w": 72,
+      "h": 72
+     },
+     "image": "012_Slot_3.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Slots [split]/Slot 3"
+     ],
+     "scale": 1
+    }
+   ],
+   "rect": {
+    "x": 170,
+    "y": 930,
+    "w": 240,
+    "h": 72
+   },
+   "anchor": {
+    "x": "left",
+    "y": "bottom"
+   }
+  },
+  {
+   "kind": "group",
+   "id": "uf998af6bfdd5",
    "name": "HUD",
    "opacity": 1,
    "children": [
     {
      "kind": "group",
-     "id": "uef867977c15b",
+     "id": "u7a31eefc8494",
      "name": "Coins",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "u8d064347e947",
+       "id": "uea4cd829e4a5",
        "name": "Coins background + Coin",
        "rect": {
         "x": 40,
@@ -484,7 +611,7 @@
         "w": 240,
         "h": 64
        },
-       "image": "011_Coins_background_Coin.png",
+       "image": "013_Coins_background_Coin.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -495,7 +622,7 @@
       },
       {
        "kind": "text",
-       "id": "u4306584e9618",
+       "id": "u1d72c627812e",
        "name": "Coins amount",
        "rect": {
         "x": 114.7724609375,
@@ -532,7 +659,43 @@
        },
        "opacity": 1,
        "blend": "Normal",
-       "effects": []
+       "effects": [],
+       "gradient": {
+        "from": {
+         "x": 155.83642578125,
+         "y": 55.7289306640625
+        },
+        "to": {
+         "x": 155.83642578125,
+         "y": 80.0991943359375
+        },
+        "stops": [
+         {
+          "at": 0,
+          "colour": "#fffae6ff"
+         },
+         {
+          "at": 0.07,
+          "colour": "#fffae6ff"
+         },
+         {
+          "at": 0.096,
+          "colour": "#fff9e3ff"
+         },
+         {
+          "at": 0.904,
+          "colour": "#ffc04aff"
+         },
+         {
+          "at": 0.928,
+          "colour": "#ffbe47ff"
+         },
+         {
+          "at": 1,
+          "colour": "#ffbe46ff"
+         }
+        ]
+       }
       }
      ],
      "rect": {
@@ -544,7 +707,7 @@
     },
     {
      "kind": "bake",
-     "id": "uc3b1722d6520",
+     "id": "u1b805f0fb451",
      "name": "Menu button",
      "rect": {
       "x": 1816,
@@ -552,7 +715,7 @@
       "w": 64,
       "h": 64
      },
-     "image": "012_Menu_button.png",
+     "image": "014_Menu_button.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -587,11 +750,6 @@
    "level": "info",
    "layer": "/Panel",
    "message": "baked together with the background because of a blend mode like Overlay, so it stays in the middle on screens of other proportions"
-  },
-  {
-   "level": "info",
-   "layer": "/Subtitle",
-   "message": "text baked to keep its look (GradientOverlay); tag the layer [live] if code must change it"
   },
   {
    "level": "warning",

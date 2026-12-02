@@ -12,19 +12,20 @@
 //
 // What it does:
 //   * text stays LIVE (TextMeshPro in Unity): content, per-run font / weight / size / colour / tracking, alignment,
-//     paragraph spacing, shadow / glow / outline; text with effects TextMeshPro cannot reproduce is baked;
+//     paragraph spacing, shadow / glow / outline, linear gradients; text with effects TextMeshPro cannot reproduce is baked;
 //   * everything else is BAKED by Affinity's own renderer into PNG "runs" (consecutive decorative layers rendered
 //     together), so effects and blend modes are exact;
 //   * groups that contain live text are kept as containers, unless the group has effects, masks or a non-normal blend:
 //     then it is baked whole and the report says so;
-//   * full-screen rasters at the bottom of a screen are treated as mock-up backgrounds (reference only);
+//   * the painted scene behind the UI (full-screen pictures and effects at the bottom of a screen, and whatever an opaque
+//     picture hides) is treated as a mock-up: one picture, for reference only;
 //   * writes a persistent id into every exported layer as the tag "unity.id" (one undo step).
 //     THE DOCUMENT BECOMES MODIFIED: save it so the ids survive.
 //
 // Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text), [anchor:top-right],
 // [stretch], [stretch:x], [stretch:y] how the element follows its parent when the screen has another size; [9slice],
 // [9slice:24], [9slice:24,16], [9slice:left,top,right,bottom] own sprite with fixed corners and edges, [9slice:off] own
-// sprite without.
+// sprite without; [split] on a group: every layer in it becomes an object of its own.
 //
 // Never saves or closes the document and never edits geometry; layers hidden for a moment during an export are shown
 // again, and the selection is restored.
@@ -37,6 +38,7 @@ const { Dialog, DialogResult } = require('/dialog.js');
 const { DocumentCommand, CompoundCommandBuilder } = require('/commands.js');
 const { File } = require('/fs.js');
 const { FileSystemApi } = require('affinity:fs');
+const { NodeRenderingEngine, NodeRenderingEngineOptions, RasterFormat } = require('/rasterobject.js');
 const { NodeApi } = require('affinity:dom');
 const Common = require('affinity:common');
 const FillsNative = require('affinity:fills');
@@ -57,7 +59,7 @@ const CONFIG = {
   bakeScale: 1, // 1 = document pixels; 2 = @2x sprites (layout stays in document pixels)
   writeIds: true,
   idKey: 'unity.id',
-  autoMockCoverage: 0.9, // bottom-level rasters covering >= 90% of the screen are mock backgrounds
+  autoMockCoverage: 0.9, // pictures covering >= 90% of the screen can belong to the mock-up scene behind the UI
   exportPreview: true,
   autoAnchors: true, // infer anchors from the layout; false = only [anchor:...] / [stretch] tags, the rest top-left
 };
@@ -67,6 +69,7 @@ Object.assign(CONFIG, globalThis.SCRIPT_OPTIONS || {});
 
 const SEPARABLE_BLENDS = new Set(['Normal', 'Add', 'Screen', 'Multiply']);
 const LIVE_TEXT_FX = new Set(['OuterShadow', 'OuterGlow', 'Outline']);
+const PAINT_FX = new Set(['GradientOverlay', 'ColourOverlay']); // recolour the glyphs: live when the result is a colour or a linear gradient
 
 // ---------------------------------------------------------------- helpers
 
@@ -137,7 +140,9 @@ function exactBox(node) {
   return b;
 }
 
-function snappedRect(nodes) {
+// Visible box of nodes on the screen, to 1/1000 px. Affinity fits exactly this area into the PNG of a selection, also when
+// it starts or ends between pixels.
+function visibleRect(nodes) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const n of nodes) {
     const b = exactBox(n);
@@ -146,8 +151,8 @@ function snappedRect(nodes) {
     x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
   }
   if (!isFinite(x0)) return null;
-  const x = Math.floor(x0), y = Math.floor(y0);
-  return { x: x - screen.x, y: y - screen.y, w: Math.ceil(x1) - x, h: Math.ceil(y1) - y };
+  const round = (v) => Math.round(v * 1000) / 1000;
+  return { x: round(x0 - screen.x), y: round(y0 - screen.y), w: round(x1 - x0), h: round(y1 - y0) };
 }
 
 function rectOf(b) {
@@ -287,6 +292,68 @@ function collectBakedFonts(node) {
   for (const c of children(node)) collectBakedFonts(c);
 }
 
+// The colours a text ends up with, measured in a large render of the layer alone: all overlays, blend modes and opacities are
+// in it. -> { colour } | { from, to, stops } (a linear gradient, points on the screen) | null (something else)
+const textPaints = new Map();
+function textPaint(node) {
+  const key = String(node.nodeId);
+  if (!textPaints.has(key)) textPaints.set(key, safe(() => measurePaint(node), null));
+  return textPaints.get(key);
+}
+
+function measurePaint(node) {
+  // parts of different colours would look like a gradient with hard steps
+  const story = node.story, colours = new Set();
+  for (let at = 0, end; at < story.length; at = end) {
+    end = Math.max(at + 1, story.getGlyphAttsRunEnd(at, story.length));
+    const fill = fillColour(safe(() => story.getGlyphAtts(at).brushFill, null));
+    colours.add(fill && fill.gradient ? 'gradient' : fill && fill.colour);
+  }
+  if (colours.size > 1) return null;
+
+  const box = exactBox(node), text = node.spreadBaseBox;
+  const options = NodeRenderingEngineOptions.create();
+  options.scale = Math.min(160 / text.height, 2048 / box.width);
+  options.isIsolatedRendering = true;
+  const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
+  const buffer = engine.createCompatibleBuffer(true).buffer;
+  const px = new Uint8Array(buffer.arrayBuffer || buffer);
+  const { width, height } = engine;
+  // Pixels inside the glyphs: as opaque as the layer, not of an outline's colour, and no such pixels around them. Shadows
+  // show through a translucent text, so it can only be measured without them.
+  let most = 0;
+  for (let i = 3; i < px.length; i += 4) most = Math.max(most, px[i]);
+  const others = visibleEffects(node).filter((e) => !PAINT_FX.has(effectType(e)));
+  if (most < 250 && (most < 25 || others.length)) return null;
+  const outlines = others.filter((e) => effectType(e) === 'Outline').map((e) => hex(safe(() => e.colour, null))).filter(Boolean)
+    .map((c) => [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16)));
+  const face = new Uint8Array(width * height);
+  for (let i = 0; i < face.length; i++) {
+    face[i] = px[i * 4 + 3] >= most - 2 && !outlines.some((c) => c.every((v, k) => Math.abs(v - px[i * 4 + k]) <= 16)) ? 1 : 0;
+  }
+  const inside = [];
+  const r = outlines.length ? 2 : 1; // the outline's edge is antialiased too
+  for (let y = r; y < height - r; y++) for (let x = r; x < width - r; x++) {
+    const i = y * width + x;
+    if (face[i] && face[i - r] && face[i + r] && face[i - r * width] && face[i + r * width]) inside.push(i);
+  }
+  if (inside.length < 50) return null;
+  const points = [];
+  for (let k = 0; k < inside.length; k += Math.max(1, inside.length / 4000)) {
+    const i = inside[Math.floor(k)], x = i % width, y = Math.floor(i / width);
+    points.push({ x: box.x - screen.x + (x + 0.5) / width * box.width, y: box.y - screen.y + (y + 0.5) / height * box.height, c: [px[i * 4], px[i * 4 + 1], px[i * 4 + 2]] });
+  }
+  const paint = fitPaint(points);
+  if (!paint) return null;
+  const toHex = (c) => '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('') + 'ff';
+  if (paint.colour) return { colour: toHex(paint.colour) };
+  // the axis through the middle of the text
+  const [dx, dy] = paint.direction;
+  const cx = text.x - screen.x + text.width / 2, cy = text.y - screen.y + text.height / 2;
+  const at = (p) => { const d = p - (cx * dx + cy * dy); return { x: cx + dx * d, y: cy + dy * d }; };
+  return { from: at(paint.start), to: at(paint.end), stops: paint.stops.map(([t, c]) => ({ at: Math.round(t * 1000) / 1000, colour: toHex(c) })) };
+}
+
 function textNode(node, id) {
   const story = safe(() => node.story, null);
   const kind = cls(node) === 'FrameTextNode' ? 'frame' : 'art';
@@ -302,6 +369,7 @@ function textNode(node, id) {
   }
 
   const len = safe(() => story.length, 0);
+  let gradientFill = false;
   const runs = [];
   let pos = 0;
   let guard = 0;
@@ -310,7 +378,7 @@ function textNode(node, id) {
     const a = safe(() => story.getGlyphAtts(pos), null);
     const font = a ? safe(() => a.font, null) : null;
     const fc = a ? fillColour(safe(() => a.brushFill, null)) : null;
-    if (fc && fc.gradient) warn(node, 'gradient text fill exported as its first colour');
+    if (fc && fc.gradient) gradientFill = true;
     noteFont(safe(() => font.postscriptName, null), safe(() => font.familyName, null), true);
     runs.push({
       text: safe(() => story.getText(pos, end - pos), ''),
@@ -329,7 +397,17 @@ function textNode(node, id) {
     if (paraKey(q) !== paraKey(p)) { warn(node, 'paragraphs use different alignment, leading or spacing; settings of the first paragraph are exported'); break; }
     at = Math.max(at + 1, safe(() => story.getParagraphAttsRunEnd(at, len), len));
   }
-  const effects = visibleEffects(node).map(dumpEffect);
+  // the character panel's leading override replaces the paragraph's leading
+  const overrideOf = (at) => { const a = safe(() => story.getGlyphAtts(at), null); return (a && (safe(() => a.leadingOverrideType.value ?? a.leadingOverrideType, 0) || 0) !== 0 && safe(() => a.absoluteLeading, 0)) || 0; };
+  const leadingOverride = len ? overrideOf(0) * scale : 0;
+
+  let visible = visibleEffects(node);
+  const painted = visible.some((e) => PAINT_FX.has(effectType(e))) || gradientFill;
+  const paint = painted ? textPaint(node) : null;
+  if (paint) visible = visible.filter((e) => !PAINT_FX.has(effectType(e)));
+  else if (gradientFill) warn(node, 'gradient text fill exported as its first colour');
+  if (paint && paint.colour) for (const r of runs) r.colour = paint.colour;
+  const effects = visible.map(dumpEffect);
   for (const e of effects) {
     if (!LIVE_TEXT_FX.has(e.type)) warn(node, `text effect ${e.type} is not reproduced live yet (TextMeshPro)`);
   }
@@ -345,23 +423,29 @@ function textNode(node, id) {
     text: safe(() => node.text, ''),
     runs,
     align: enumName(StoryNative.ParagraphAlignXType, p ? safe(() => p.alignXType, null) : null) || 'Left',
-    leading: p ? { type: enumName(StoryNative.ParagraphLeadingType, safe(() => p.leadingType, null)), relative: safe(() => p.relativeLeading, null), absolute: (safe(() => p.absoluteLeading, 0) || 0) * scale, modern: safe(() => p.useModernLeading, null) } : null,
+    leading: p ? { type: enumName(StoryNative.ParagraphLeadingType, safe(() => p.leadingType, null)), relative: safe(() => p.relativeLeading, null), absolute: (safe(() => p.absoluteLeading, 0) || 0) * scale, modern: safe(() => p.useModernLeading, null), override: leadingOverride || undefined } : null,
     paragraphSpacing: p ? { before: (safe(() => p.spaceBefore, 0) || 0) * scale, after: (safe(() => p.spaceAfter, 0) || 0) * scale } : null,
     opacity: safe(() => node.globalOpacity, 1),
     blend,
     effects,
+    gradient: paint && paint.stops ? paint : undefined,
   };
 }
 
 // ---------------------------------------------------------------- classification
 
 // Reasons a text layer would look wrong as live TextMeshPro text. Such text is baked unless tagged [live].
+const effectType = (e) => enumName(LayerFxNative.LayerEffectType, safe(() => e.type, null));
+
 function liveTextBlockers(node) {
   const reasons = [];
+  const painted = [];
   for (const e of visibleEffects(node)) {
-    const type = enumName(LayerFxNative.LayerEffectType, safe(() => e.type, null));
-    if (!LIVE_TEXT_FX.has(type)) reasons.push(type);
+    const type = effectType(e);
+    if (PAINT_FX.has(type)) painted.push(type);
+    else if (!LIVE_TEXT_FX.has(type)) reasons.push(type);
   }
+  if (painted.length && (reasons.length || !textPaint(node))) reasons.push(...painted);
   const blend = blendOf(node);
   if (blend !== 'Normal') reasons.push('blend ' + blend);
   return [...new Set(reasons)];
@@ -378,6 +462,17 @@ function containsLive(node) {
   if (isText(node)) return isLiveText(node);
   if (!isGroup(node) || tagsOf(node).bake) return false;
   return children(node).some((c) => safe(() => c.isVisible, true) !== false && containsLive(c));
+}
+
+// Groups pass blending through (Affinity's default; the SDK cannot tell): an Add, Screen or Multiply layer inside blends
+// with what lies below the group. Baked with the group it would blend with nothing, so the group stays a container.
+function blendsThrough(node) {
+  if (!isGroup(node) || tagsOf(node).bake || safe(() => node.globalOpacity, 1) < 0.999 || groupIsSplittable(node).length) return false;
+  return children(node).some((c) => {
+    if (safe(() => c.isVisible, true) === false || !exactBox(c)) return false;
+    const blend = blendOf(c);
+    return (blend !== 'Normal' && SEPARABLE_BLENDS.has(blend)) || blendsThrough(c);
+  });
 }
 
 function groupIsSplittable(node) {
@@ -580,6 +675,105 @@ function hasHole(boxes, box) {
   };
   return hole('x', 'w') || hole('y', 'h');
 }
+// Finds out how the pixels of a text are coloured. points: { x, y, c: [r, g, b] }, 0 to 255
+// -> { colour }, { direction, start, end, stops: [[0..1, colour], ...] } for a linear gradient (positions are projections on
+// the direction), or null when the colour depends on something else (inner shadows, several colours, other gradients).
+// A few stray points (antialiased edges) do not matter.
+function fitPaint(points) {
+  const channels = [0, 1, 2];
+  const part = (values, share) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(values.length * share))];
+  const middle = channels.map((k) => part(points.map((p) => p.c[k]), 0.5));
+  const same = points.filter((p) => channels.every((k) => Math.abs(p.c[k] - middle[k]) <= 2));
+  if (same.length >= 0.97 * points.length) return { colour: middle };
+
+  // colours along a direction as a polyline through the averages of equal parts, and how far the points are off it
+  const along = (degrees, parts, points, range = null) => {
+    const direction = [Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180)];
+    const at = points.map((p) => p.x * direction[0] + p.y * direction[1]);
+    let [start, end] = range || [Infinity, -Infinity];
+    if (!range) for (const v of at) { start = Math.min(start, v); end = Math.max(end, v); }
+    const sums = Array.from({ length: parts }, () => [0, 0, 0, 0, 0]); // count, position, r, g, b
+    at.forEach((v, i) => {
+      const s = sums[Math.min(parts - 1, Math.floor((v - start) / (end - start) * parts))];
+      s[0]++; s[1] += v;
+      for (const k of channels) s[2 + k] += points[i].c[k];
+    });
+    const line = sums.filter((s) => s[0]).map((s) => [(s[1] / s[0] - start) / (end - start), channels.map((k) => s[2 + k] / s[0])]);
+    const errors = at.map((v, i) => {
+      const c = colourAt(line, (v - start) / (end - start));
+      return Math.sqrt(channels.reduce((q, k) => q + (points[i].c[k] - c[k]) ** 2, 0));
+    });
+    return { degrees, direction, start, end, line, errors, rms: Math.sqrt(errors.reduce((s, v) => s + v * v, 0) / errors.length) };
+  };
+  let best = null;
+  const search = (from, to, step, parts) => { for (let d = from; d <= to; d += step) { const r = along(d, parts, points); if (!best || r.rms < best.rms) best = r; } };
+  search(0, 175, 5, 24);
+  let centre = best.degrees;
+  best = null;
+  search(centre - 5, centre + 5, 1, 32);
+  centre = best.degrees;
+  best = null;
+  search(centre - 1, centre + 1, 0.25, 48);
+  const limit = part(best.errors, 0.97);
+  if (limit > 12) return null;
+  best = along(best.degrees, 48, points.filter((_, i) => best.errors[i] <= limit), [best.start, best.end]);
+  if (best.rms > 3 || part(best.errors, 0.97) > 8) return null;
+
+  // continue to both ends, then keep only the points that bend the line
+  const line = best.line.map(([t, c]) => [t, c]);
+  const extend = (i, j, t) => channels.map((k) => line[i][1][k] + (line[i][1][k] - line[j][1][k]) * (t - line[i][0]) / (line[i][0] - line[j][0] || 1));
+  if (line.length > 1) {
+    const first = extend(0, 1, 0), last = extend(line.length - 1, line.length - 2, 1);
+    line.unshift([0, first]);
+    line.push([1, last]);
+  }
+  const simplify = (from, to) => {
+    let worst = 1.5, at = -1;
+    for (let i = from + 1; i < to; i++) {
+      const c = colourAt([line[from], line[to]], line[i][0]);
+      const d = Math.max(...channels.map((k) => Math.abs(line[i][1][k] - c[k])));
+      if (d > worst) { worst = d; at = i; }
+    }
+    return at < 0 ? [line[to]] : [...simplify(from, at), ...simplify(at, to)];
+  };
+  return { direction: best.direction, start: best.start, end: best.end, stops: [line[0], ...simplify(0, line.length - 1)] };
+}
+
+// colour of a polyline [[position, colour], ...] at a position
+function colourAt(line, t) {
+  let i = 1;
+  while (i < line.length - 1 && line[i][0] < t) i++;
+  if (line.length === 1) return line[0][1];
+  const [a, b] = [line[i - 1], line[i]];
+  const f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1)));
+  return a[1].map((v, k) => v + (b[1][k] - v) * f);
+}
+
+// The painted scene behind the UI. items: the layers of a screen from the bottom up, { painting, filled, opaque } (how much
+// of the screen a painting covers with anything, and without showing what is below).
+// The scene reaches from the bottom to the last painting in a row that fills the screen: one that leaves most of it empty is
+// an effect when other paintings follow (light rays), and a frame or a HUD in one picture otherwise. An opaque painting
+// further up moves the end there, because nothing below it is visible (older versions of the UI a designer kept).
+// When such a painting has nothing above it, it is a reference picture laid over the UI, not a scene below it.
+// -> { end: number of scene layers, hiding: [{ by, from }], reference: index of the first reference layer }
+function sceneEnd(items) {
+  const row = (i) => {
+    let end = i;
+    for (; i < items.length && items[i].painting; i++) if (items[i].filled >= 0.5) end = i + 1;
+    return end;
+  };
+  let end = row(0);
+  const hiding = [];
+  for (let i = end; i < items.length; i++) {
+    if (!items[i].painting || items[i].opaque < 0.95) continue;
+    const next = row(i);
+    if (next === items.length) return { end, hiding, reference: i };
+    hiding.push({ by: i, from: end });
+    end = next;
+    i = next - 1;
+  }
+  return { end, hiding, reference: items.length };
+}
 // </anchors>
 
 const ANCHOR_NAMES = { x: { start: 'left', center: 'center', end: 'right', stretch: 'stretch' }, y: { start: 'top', center: 'middle', end: 'bottom', stretch: 'stretch' } };
@@ -698,7 +892,7 @@ function sliceOf(nodes, rect) {
 const screen = { w: 0, h: 0, x: 0, y: 0, root: null, artboard: null, fill: true };
 let runsToBake = []; // { entry, nodes }
 let entryNodes = new Map(); // emitted entry -> Affinity nodes it was made from (for overlap checks)
-let mocks = [];
+let mocks = []; // lists of nodes, one picture each
 
 function beginScreen(root, artboard, box) {
   Object.assign(screen, { root, artboard, x: box.x, y: box.y, w: box.width, h: box.height });
@@ -712,6 +906,78 @@ function beginScreen(root, artboard, box) {
 // export area of the current screen
 const screenArea = () => (screen.artboard ? FileExportArea.createForArtboard(screen.artboard.artboardInterface) : FileExportArea.createForCurrentSpread());
 
+// ---------------------------------------------------------------- the mock-up scene behind the UI
+
+// How much of the screen a layer covers, from a small render: `filled` with anything, `opaque` without showing what is below.
+function screenCoverage(node) {
+  const box = exactBox(node);
+  if (!box) return { filled: 0, opaque: 0 };
+  try {
+    const options = NodeRenderingEngineOptions.create();
+    options.scale = 128 / Math.max(screen.w, screen.h);
+    options.isIsolatedRendering = true;
+    const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
+    const buffer = engine.createCompatibleBuffer(true).buffer;
+    const px = new Uint8Array(buffer.arrayBuffer || buffer);
+    const { width, height } = engine;
+    const cols = 64, rows = Math.max(1, Math.round(64 * screen.h / screen.w));
+    let filled = 0, opaque = 0;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const x = Math.floor((screen.x + (c + 0.5) / cols * screen.w - box.x) / box.width * width);
+      const y = Math.floor((screen.y + (r + 0.5) / rows * screen.h - box.y) / box.height * height);
+      if (x < 0 || y < 0 || x >= width || y >= height) continue;
+      const alpha = px[(y * width + x) * 4 + 3];
+      if (alpha >= 3) filled++;
+      if (alpha >= 250) opaque++;
+    }
+    return { filled: filled / cols / rows, opaque: opaque / cols / rows };
+  } catch (e) {
+    return { filled: 1, opaque: 0 }; // cannot tell: judge by the box, hide nothing
+  }
+}
+
+function boxCoverage(node) {
+  const b = exactBox(node);
+  if (!b) return 0;
+  const w = Math.min(b.x + b.width, screen.x + screen.w) - Math.max(b.x, screen.x), h = Math.min(b.y + b.height, screen.y + screen.h) - Math.max(b.y, screen.y);
+  return w > 0 && h > 0 ? w * h / (screen.w * screen.h) : 0;
+}
+
+// Pictures of the scene: rasters, adjustments, and groups of them in which every layer is large. A HUD painted in pixels
+// consists of small ones.
+function isPainting(node, top = true) {
+  const tags = tagsOf(node);
+  if (tags.bake || tags.live) return false;
+  if (tags.mock) return true;
+  const coverage = boxCoverage(node);
+  if (top && coverage < CONFIG.autoMockCoverage) return false;
+  if (isGroup(node)) {
+    const layers = children(node).filter((c) => safe(() => c.isVisible, true) !== false && exactBox(c));
+    return layers.length > 0 && layers.every((c) => isPainting(c, false));
+  }
+  return /RasterNode$|^ImageNode$/.test(cls(node)) && coverage >= 0.25;
+}
+
+// The layers of the screen that belong to the scene behind the UI, see sceneEnd.
+function findScene(layers) {
+  const items = layers.map((n) => {
+    if (!isPainting(n)) return { painting: false };
+    if (tagsOf(n).mock) return { painting: true, filled: 1, opaque: 0 };
+    const { filled, opaque } = screenCoverage(n);
+    return { painting: true, filled, opaque: blendOf(n) === 'Normal' ? opaque : 0 };
+  });
+  const { end, hiding, reference } = sceneEnd(items);
+  for (const { by, from } of hiding) {
+    const hidden = layers.slice(from, by).filter((_, k) => !items[from + k].painting);
+    if (hidden.length) warn(layers[by], `hides the layers below it, so they are not exported: ${hidden.map(cleanName).join(', ')}`, 'info');
+  }
+  if (reference < layers.length) {
+    warn(layers[reference], 'covers the whole screen: treated as a reference picture, not exported (tag [bake] to keep it)');
+    mocks.push(layers.slice(reference));
+  }
+  return { scene: layers.slice(0, end), reference: layers.slice(reference) };
+}
+
 // area: box of the container when it can change its size (the screen or a resizing group), with resizes: { x, y }; or null
 function walkContainer(container, out, depth, isScreenRoot, area) {
   let run = null;
@@ -722,7 +988,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
   };
   // one sprite per place of the screen the layers belong to, and one for every layer with a [9slice] tag
   const makeBakes = (nodes, blend) => {
-    const own = (n) => tagsOf(n)['9slice'] !== undefined;
+    const own = (n) => splitAll || tagsOf(n)['9slice'] !== undefined;
     if (nodes.length < 2 || (!area && !nodes.some(own))) return [makeBake(nodes, blend)];
     const within = area || screenAreaBox(), auto = !!area && autoAnchors();
     const items = nodes.map((n) => ({
@@ -751,24 +1017,30 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     run = null;
   };
 
+  const splitAll = !isScreenRoot && !!tagsOf(container).split;
+  let scene = [], reference = [];
+  if (isScreenRoot) {
+    const layers = children(container).filter((n) => safe(() => n.isVisible, true) !== false && exactBox(n));
+    for (const n of layers) parentPath.set(String(n.nodeId), (parentPath.get(String(container.nodeId)) || '') + '/' + safe(() => n.description, '?'));
+    ({ scene, reference } = findScene(layers));
+    if (scene.length) {
+      mocks.unshift(scene);
+      const auto = scene.filter((n) => !tagsOf(n).mock && isPainting(n));
+      if (auto.length) warn(auto[0], `treated as the mock-up scene behind the UI, not exported (tag [bake] to keep a layer): ${auto.map(cleanName).join(', ')}`, 'info');
+    }
+  }
+  const inScene = new Set(scene.concat(reference).map((n) => String(n.nodeId)));
+
   for (const node of children(container)) {
+    if (inScene.has(String(node.nodeId))) continue;
     parentPath.set(String(node.nodeId), (parentPath.get(String(container.nodeId)) || '') + '/' + safe(() => node.description, '?'));
     if (safe(() => node.isVisible, true) === false) continue;
     const tags = tagsOf(node);
     if (tags.mock) {
-      mocks.push(node);
+      mocks.push([node]);
       continue;
     }
     if (!exactBox(node) && !isGroup(node)) continue; // empty layers (e.g. 0x0 adjustments)
-
-    if (isScreenRoot && isRaster(node) && !tags.bake && !tags.live) {
-      const b = exactBox(node);
-      if (b && b.width * b.height >= CONFIG.autoMockCoverage * screen.w * screen.h) {
-        warn(node, 'full-screen raster treated as mock-up background, not exported (tag [bake] to keep it)', 'info');
-        mocks.push(node);
-        continue;
-      }
-    }
 
     if (isText(node) && isLiveText(node)) {
       flush();
@@ -781,7 +1053,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       warn(node, `text baked to keep its look (${liveTextBlockers(node).join(', ')}); tag the layer [live] if code must change it`, 'info');
     }
 
-    if (isGroup(node) && containsLive(node)) {
+    if (isGroup(node) && (tags.split || containsLive(node) || blendsThrough(node))) {
       const blockers = groupIsSplittable(node);
       if (!blockers.length) {
         if (tags['9slice'] !== undefined) warn(node, 'the [9slice] tag works on sprites: put it on the background layer inside this group');
@@ -796,7 +1068,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       }
       const texts = [];
       (function collect(n) { for (const c of children(n)) { if (isText(c)) texts.push(cleanName(c)); else if (isGroup(c)) collect(c); } })(node);
-      warn(node, `group has ${blockers.join(', ')}; baked whole, so text inside is baked too: ${texts.join(', ')}`);
+      warn(node, `group has ${blockers.join(', ')}; baked whole${tags.split ? ', [split] is ignored' : ''}${texts.length ? `, so text inside is baked too: ${texts.join(', ')}` : ''}`);
     }
 
     // decorative node -> bake
@@ -877,8 +1149,9 @@ function exportNodes(doc, nodes, file, rect) {
   doc.selection = Selection.create(doc, nodes);
   const area = FileExportArea.createForSelection(doc.selection);
   const opts = FileExportOptions.createWithPresetName('PNG');
-  const size = CONFIG.bakeScale === 1 ? null : { width: rect.w * CONFIG.bakeScale, height: rect.h * CONFIG.bakeScale };
-  return collectExportError(doc.export(file, opts, area, size));
+  // the closest whole size: Affinity's own choice is up to a pixel larger and would stretch the picture
+  const pixels = (v) => Math.max(1, Math.round(v * CONFIG.bakeScale));
+  return collectExportError(doc.export(file, opts, area, { width: pixels(rect.w), height: pixels(rect.h) }));
 }
 
 function collectExportError(records) {
@@ -945,7 +1218,7 @@ function exportScreenArea(doc, file, checkAlpha) {
 const hasArtboardFill = (nodes) => !!screen.artboard && nodes.some((n) => String(n.nodeId) === String(screen.artboard.nodeId));
 
 function exportNodesAsSpread(doc, nodes, file) {
-  const r = snappedRect(nodes);
+  const r = visibleRect(nodes);
   const coversScreen = r && r.x <= 0 && r.y <= 0 && r.x + r.w >= screen.w && r.y + r.h >= screen.h;
   return withScreenAlone(doc, nodes, hasArtboardFill(nodes), () => exportScreenArea(doc, file, !coversScreen));
 }
@@ -998,7 +1271,7 @@ function exportScreen(doc, dir, name) {
       rect = { x: 0, y: 0, w: screen.w, h: screen.h };
     } else {
       for (const n of r.nodes) collectBakedFonts(n);
-      rect = snappedRect(r.nodes);
+      rect = visibleRect(r.nodes);
       if (!rect) {
         warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
         r.entry.skip = true;
@@ -1034,12 +1307,15 @@ function exportScreen(doc, dir, name) {
 
   // mock-ups and preview, for reference only
   const mockEntries = [];
-  for (const m of mocks) {
-    const rect = snappedRect([m]);
+  for (const nodes of mocks) {
+    const name = nodes.length > 1 ? 'Scene' : cleanName(nodes[0]);
+    const file = `_mock_${String(mockEntries.length + 1).padStart(2, '0')}_${sanitize(name)}.png`;
+    let rect = nodes.length > 1 ? { x: 0, y: 0, w: screen.w, h: screen.h } : visibleRect(nodes);
     if (!rect) continue;
-    const file = `_mock_${String(mockEntries.length + 1).padStart(2, '0')}_${sanitize(cleanName(m))}.png`;
-    exportNodes(doc, [m], assets + '/' + file, rect);
-    mockEntries.push({ name: cleanName(m), rect, image: file, scale: CONFIG.bakeScale });
+    // several layers as the whole screen, with the blend modes between them
+    if (nodes.length > 1) withScreenAlone(doc, nodes, false, () => exportScreenArea(doc, assets + '/' + file, false));
+    else exportNodes(doc, nodes, assets + '/' + file, rect);
+    mockEntries.push({ name, rect, image: file, scale: CONFIG.bakeScale });
   }
   if (CONFIG.exportPreview) {
     doc.selection = null;

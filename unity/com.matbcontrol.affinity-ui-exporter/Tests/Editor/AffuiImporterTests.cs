@@ -159,9 +159,9 @@ namespace AffinityUIExporter.Editor.Tests
             var element = ElementsOfKind(body, "text").Single(e => J.Str(e, "name") == "Popup body");
             string text = body.nodesById[J.Str(element, "id")].GetComponent<TextMeshProUGUI>().text;
             // other tags (<size>, <cspace>) may sit between the style tag and the text
-            Assert.That(Regex.IsMatch(text, "<font-weight=700>(<[^>]+>)*<noparse>on"), text);
-            Assert.That(Regex.IsMatch(text, "<i>(<[^>]+>)*<noparse>after a restart"), text);
-            Assert.That(Regex.IsMatch(text, "<font-weight=[0-9]+>(<[^>]+>)*<noparse>Sound effects"), Is.False, "regular runs need no weight tag");
+            Assert.That(Regex.IsMatch(text, "<font-weight=700>(<[^>]+>)*on"), text);
+            Assert.That(Regex.IsMatch(text, "<i>(<[^>]+>)*after a restart"), text);
+            Assert.That(Regex.IsMatch(text, "<font-weight=[0-9]+>(<[^>]+>)*Sound effects"), Is.False, "regular runs need no weight tag");
         }
 
         [Test]
@@ -278,7 +278,7 @@ namespace AffinityUIExporter.Editor.Tests
                     }
                     Object.DestroyImmediate(original);
                 }
-            Assert.That(sliced, Is.EquivalentTo(new[] { "Panel shade", "Button background", "Coins background + Coin", "Bottom bar", "Popup panel", "OK button background" }));
+            Assert.That(sliced, Is.EquivalentTo(new[] { "Panel shade", "Button background", "Coins background + Coin", "Bottom bar", "Slot 1", "Slot 2", "Slot 3", "Popup panel", "OK button background" }));
         }
 
         [Test]
@@ -324,12 +324,16 @@ namespace AffinityUIExporter.Editor.Tests
 
             public LaidOut(Screen s, Vector2 size)
             {
-                _parent = (RectTransform)new GameObject("Parent", typeof(RectTransform)).transform;
+                // world space: the canvas keeps the size it is given
+                var canvas = new GameObject("Parent", typeof(RectTransform), typeof(Canvas)).GetComponent<Canvas>();
+                canvas.renderMode = RenderMode.WorldSpace;
+                _parent = (RectTransform)canvas.transform;
                 _parent.sizeDelta = size;
                 _root = (RectTransform)((GameObject)PrefabUtility.InstantiatePrefab(s.prefab, _parent)).transform;
                 _byId = _root.GetComponentsInChildren<AffinityNode>(true).ToDictionary(n => n.id, n => (RectTransform)n.transform);
             }
 
+            public RectTransform Find(object element) => _byId[J.Str(element, "id")];
             public Rect Root => RectOf(_root);
             public Rect RectOf(object element) => RectOf(_byId[J.Str(element, "id")]);
 
@@ -342,6 +346,98 @@ namespace AffinityUIExporter.Editor.Tests
             }
 
             public void Dispose() => Object.DestroyImmediate(_parent.gameObject);
+        }
+
+        [Test]
+        public void TextOfOneStyle_NeedsNoTags_SoCodeCanReplaceIt()
+        {
+            var s = ScreenNamed("DemoScreen");
+            var title = s.nodesById[J.Str(ElementNamed(s, "Title"), "id")].GetComponent<TextMeshProUGUI>();
+            Assert.That(title.text, Is.EqualTo("DEMO SCREEN"));
+            Assert.That((Color32)title.color, Is.EqualTo(new Color32(255, 244, 214, 255)));
+        }
+
+        [Test]
+        public void GradientText_StaysLive_WithTheGradientOnItsRect()
+        {
+            var s = ScreenNamed("DemoScreen");
+            var e = ElementNamed(s, "Subtitle");
+            using (var layout = new LaidOut(s, DesignSize(s)))
+            {
+                var tmp = layout.Find(e).GetComponent<TextMeshProUGUI>();
+                Assert.That(tmp.text, Is.EqualTo("exported from Affinity"));
+                Assert.That((Color32)tmp.color, Is.EqualTo(new Color32(255, 255, 255, 255)), "the ramp has all colours");
+                var material = tmp.fontSharedMaterial;
+                Assert.That(material.IsKeywordEnabled("AFFINITY_GRADIENT"));
+
+                // the ramp has the colours of the file
+                var ramp = (Texture2D)material.GetTexture("_AffinityRamp");
+                var stops = J.Arr(J.Obj(e, "gradient"), "stops");
+                foreach (var (stop, texel) in new[] { (stops.First(), 0), (stops.Last(), ramp.width - 1) })
+                {
+                    ColorUtility.TryParseHtmlString(J.Str(stop, "colour"), out var expected);
+                    Color32 a = ramp.GetPixels32()[texel], b = expected;
+                    Assert.That(Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b), Is.LessThanOrEqualTo(3), $"{a}, expected {b}");
+                }
+
+                // code replaces the text: vertices still get their place on the rect's gradient
+                var gradient = tmp.GetComponent<AffinityTextGradient>();
+                foreach (string text in new[] { tmp.text, "7" })
+                {
+                    tmp.text = text;
+                    tmp.ForceMeshUpdate(true, true);
+                    var info = tmp.textInfo;
+                    var first = info.characterInfo[0];
+                    var rect = tmp.rectTransform.rect;
+                    for (int v = first.vertexIndex; v < first.vertexIndex + 4; v++)
+                    {
+                        Vector2 p = info.meshInfo[0].vertices[v];
+                        var fromTopLeft = new Vector2(p.x - rect.xMin, rect.yMax - p.y);
+                        var axis = gradient.to - gradient.from;
+                        float expected = Vector2.Dot(fromTopLeft - gradient.from, axis) / axis.sqrMagnitude;
+                        Assert.That(tmp.mesh.uv2[v].x, Is.EqualTo(expected).Within(0.001f), $"\"{text}\", vertex {v}");
+                    }
+                    Assert.That(tmp.mesh.uv2[first.vertexIndex].x, Is.Not.EqualTo(tmp.mesh.uv2[first.vertexIndex + 1].x).Within(0.1f), "the gradient runs from top to bottom");
+                }
+            }
+        }
+
+        [Test]
+        public void ArtText_PutsItsVisibleGlyphsOnTheRect()
+        {
+            // the rect from Affinity starts at the first visible pixel, TMP starts a line with the glyph's side bearing
+            var s = ScreenNamed("DemoScreen");
+            using (var layout = new LaidOut(s, DesignSize(s)))
+            {
+                var tmp = layout.Find(ElementNamed(s, "Coins amount")).GetComponent<TextMeshProUGUI>(); // left-aligned
+                tmp.ForceMeshUpdate(true, true);
+                var first = tmp.textInfo.characterInfo[0];
+                float bearing = first.textElement.glyph.metrics.horizontalBearingX * first.scale;
+                Assert.That(bearing, Is.GreaterThan(0.1f), "the test needs a glyph with blank space before it");
+                Assert.That(first.origin + bearing, Is.EqualTo(tmp.rectTransform.rect.xMin).Within(0.3f));
+            }
+        }
+
+        [TestCase("RelativeToIdeal", 1f, 0f, 0f, 0f)]
+        [TestCase("RelativeToIdeal", 1.5f, 0f, 0f, 60f)] // half of the ideal 1.2 em more
+        [TestCase("RelativeToHeight", 1f, 0f, 0f, -20f)]
+        [TestCase("ExactlyAbsolute", 1f, 50f, 0f, 5f)] // lines of 50 px at a size of 40 px
+        [TestCase("AtLeastAbsolute", 1f, 20f, 0f, 0f)]
+        [TestCase("RelativeToIdeal", 1f, 0f, 40f, -20f)] // set on the characters
+        public void Leading_BecomesLineSpacing(string type, float relative, float absolute, float lines, float expected)
+        {
+            var leading = new Dictionary<string, object> { { "type", type }, { "relative", (double)relative }, { "absolute", (double)absolute } };
+            if (lines > 0f) leading["override"] = (double)lines;
+            Assert.That(AffuiImporter.LineSpacing(leading, 40f, 1.2f), Is.EqualTo(expected).Within(0.01f));
+        }
+
+        [Test]
+        public void SplitGroup_HasAnObjectPerLayer()
+        {
+            var s = ScreenNamed("DemoScreen");
+            var slots = s.nodesById[J.Str(ElementNamed(s, "Slots"), "id")].transform;
+            Assert.That(slots.Cast<Transform>().Select(t => t.name), Is.EqualTo(new[] { "Slot 1", "Slot 2", "Slot 3" }));
+            Assert.That(slots.GetComponentsInChildren<Image>().Length, Is.EqualTo(3));
         }
 
         [Test]
