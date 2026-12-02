@@ -17,7 +17,7 @@ namespace AffinityUIExporter.Editor
             string source = EditorUtility.OpenFolderPanel("Affinity export folder", Directory.Exists(start) ? start : "", "");
             if (string.IsNullOrEmpty(source)) return;
             string target = CopyBundle(source, TargetRoot);
-            if (target != null) Selection.activeObject = AssetDatabase.LoadMainAssetAtPath(target);
+            if (target != null) Selection.activeObject = AssetDatabase.LoadAssetAtPath<GameObject>(AffuiPrefabSync.PrefabPathFor(target)) ?? AssetDatabase.LoadMainAssetAtPath(target);
         }
 
         /// <summary>Copies the .affui file and its "_assets~" folder; returns the project path of the .affui.</summary>

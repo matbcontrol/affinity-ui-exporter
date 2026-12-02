@@ -38,7 +38,7 @@ namespace AffinityUIExporter.Editor.Tests
             foreach (string path in Directory.GetFiles(Path.GetDirectoryName(lastImported), "*.affui").OrderBy(p => p))
             {
                 string assetPath = path.Replace('\\', '/');
-                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffuiPrefabSync.PrefabPathFor(assetPath));
                 Assert.That(prefab, Is.Not.Null, "the importer produced no prefab for " + assetPath);
                 _screens.Add(new Screen
                 {

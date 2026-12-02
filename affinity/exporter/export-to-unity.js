@@ -26,6 +26,7 @@ const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
 const { Application } = require('/application.js');
 const { Buffer } = require('/buffer.js');
+const { Dialog, DialogResult } = require('/dialog.js');
 const { DocumentCommand, CompoundCommandBuilder } = require('/commands.js');
 const { File } = require('/fs.js');
 const { FileSystemApi } = require('affinity:fs');
@@ -39,6 +40,7 @@ const StoryNative = require('affinity:story');
 const FontsNative = require('affinity:fonts');
 
 const CONFIG = {
+  dialog: true, // ask for the settings below in a dialog (Scripts panel); runs through MCP pass dialog: false
   documentTitle: null, // null = current document; otherwise the title of an open document
   exportName: null, // export folder name, and the screen name when the document has no artboards; null = document title
   artboards: null, // null = every visible artboard is a screen; or a list of artboard names to export
@@ -49,6 +51,9 @@ const CONFIG = {
   autoMockCoverage: 0.9, // bottom-level rasters covering >= 90% of the screen are mock backgrounds
   exportPreview: true,
 };
+
+// options passed by the caller (tools/affinity-mcp.mjs run --set key=value) override the defaults above
+Object.assign(CONFIG, globalThis.SCRIPT_OPTIONS || {});
 
 const SEPARABLE_BLENDS = new Set(['Normal', 'Add', 'Screen', 'Multiply']);
 const LIVE_TEXT_FX = new Set(['OuterShadow', 'OuterGlow', 'Outline']);
@@ -717,19 +722,83 @@ function exportScreen(doc, dir, name) {
   };
 }
 
+// ---------------------------------------------------------------- settings dialog
+
+const SETTINGS_KEY = 'unity.export'; // settings remembered on the spread, as JSON
+
+function loadSettings(spread) {
+  const raw = safe(() => (spread.hasKey(SETTINGS_KEY) ? spread.getValueForKey(SETTINGS_KEY) : null), null);
+  try { return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+}
+
+function saveSettings(doc, spread, settings) {
+  const json = JSON.stringify(settings);
+  if (json === JSON.stringify(loadSettings(spread))) return;
+  safe(() => doc.executeCommand(DocumentCommand.createSetTagValueForKey(Selection.create(doc, spread), SETTINGS_KEY, json)), null);
+}
+
+const isOk = (result) => (result?.value ?? result) == DialogResult.Ok.value;
+
+// Asks for the export settings; false when cancelled. The choice is remembered in the document.
+function askSettings(doc, spread, artboards) {
+  const saved = loadSettings(spread);
+  const dlg = Dialog.create('Export to Unity');
+  const col = dlg.addColumn();
+
+  const exportGroup = col.addGroup('Export');
+  const folder = exportGroup.addTextBox('Folder name', saved.exportName || CONFIG.exportName || sanitize(doc.title || 'Screen'));
+  const scales = ['1x', '2x', '3x', '4x'];
+  const scale = exportGroup.addComboBox('Sprite scale', scales, Math.max(0, Math.min(3, (saved.bakeScale || CONFIG.bakeScale) - 1)));
+
+  const boxes = [];
+  if (artboards.length) {
+    const boards = col.addGroup('Artboards (one screen each)');
+    const chosen = saved.artboards || CONFIG.artboards;
+    for (const a of artboards) boxes.push([cleanName(a), boards.addCheckBox(cleanName(a), !chosen || chosen.includes(cleanName(a)))]);
+  } else {
+    col.addGroup('Screen').addStaticText('', `The whole spread, ${doc.widthPixels} x ${doc.heightPixels} px`);
+  }
+
+  const options = col.addGroup('Options');
+  const ids = options.addCheckBox('Store unity.id tags in the layers', saved.writeIds ?? CONFIG.writeIds);
+  const preview = options.addCheckBox('Export a preview image', saved.exportPreview ?? CONFIG.exportPreview);
+  col.addGroup('Output').addStaticText('', `Desktop/${CONFIG.outFolder}/<folder name>/`);
+
+  if (!isOk(dlg.runModal())) return false;
+  CONFIG.exportName = sanitize(folder.text || doc.title || 'Screen');
+  CONFIG.bakeScale = scale.selectedIndex + 1;
+  CONFIG.artboards = artboards.length ? boxes.filter(([, box]) => box.value).map(([name]) => name) : null;
+  CONFIG.writeIds = ids.value;
+  CONFIG.exportPreview = preview.value;
+  saveSettings(doc, spread, { exportName: CONFIG.exportName, bakeScale: CONFIG.bakeScale, artboards: CONFIG.artboards, writeIds: CONFIG.writeIds, exportPreview: CONFIG.exportPreview });
+  return true;
+}
+
+function summary(result) {
+  if (!result.ok) return result.cancelled ? null : 'Export failed: ' + result.error;
+  const lines = [`Exported ${result.screens.length} screen(s) to ${result.dir}`];
+  for (const sc of result.screens) lines.push(`  ${sc.name}: ${sc.texts} live texts, ${sc.bakes} sprites${sc.warnings ? `, ${sc.warnings} warning(s)` : ''}`);
+  if (result.missingFonts.length) lines.push('Missing fonts (Affinity draws substitutes): ' + result.missingFonts.join(', '));
+  if (result.layersOutsideArtboards.length) lines.push('Not exported, outside artboards: ' + result.layersOutsideArtboards.join(', '));
+  if (result.idsWritten) lines.push(`${result.idsWritten} unity.id tag(s) written: save the document to keep them.`);
+  return lines.join(String.fromCharCode(10));
+}
+
 function main() {
   const t0 = Date.now();
   const doc = CONFIG.documentTitle ? Document.all.find((d) => d.title === CONFIG.documentTitle) : Document.current;
   if (!doc) throw new Error(CONFIG.documentTitle ? 'Document not open: ' + CONFIG.documentTitle : 'No open document');
 
-  const exportName = sanitize(CONFIG.exportName || doc.title || 'Screen');
-  const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + exportName;
-  FileSystemApi.createDirectories(dir);
-
   const originalSelection = doc.selection;
   const spread = doc.currentSpread;
   const artboards = children(spread).filter(isArtboard).filter((a) => safe(() => a.isVisible, true) !== false && !tagsOf(a).mock);
+  if (CONFIG.dialog && !askSettings(doc, spread, artboards)) return { ok: false, cancelled: true };
   const wanted = CONFIG.artboards ? artboards.filter((a) => CONFIG.artboards.includes(cleanName(a))) : artboards;
+  if (artboards.length && !wanted.length) return { ok: false, error: 'no artboard selected for export' };
+
+  const exportName = sanitize(CONFIG.exportName || doc.title || 'Screen');
+  const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + exportName;
+  FileSystemApi.createDirectories(dir);
 
   const screens = [];
   // layers lying on the pasteboard next to artboards belong to no screen
@@ -772,8 +841,14 @@ function main() {
   };
 }
 
+let result;
 try {
-  console.log(JSON.stringify(main()));
+  result = main();
 } catch (e) {
-  console.log(JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e), stack: String(e && e.stack) }));
+  result = { ok: false, error: String(e && e.message ? e.message : e), stack: String(e && e.stack) };
+}
+console.log(JSON.stringify(result));
+if (CONFIG.dialog) {
+  const text = summary(result);
+  if (text) alert(text);
 }

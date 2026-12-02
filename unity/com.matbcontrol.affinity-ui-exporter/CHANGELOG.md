@@ -11,6 +11,8 @@ First version.
   linked through the TMP weight table, runs of another weight / style use `<font-weight>` / `<i>`.
 - Backdrop-dependent blend modes (Overlay, ...) are baked with all decoration below them, back to the last live element.
 - **Tools > Affinity UI Exporter > Import Bundle Folder...**
+- Each `.affui` keeps a regular `<Screen>.prefab` in sync by element id (`AffuiPrefabSync`): Prefab Variant overrides
+  survive renamed, reordered and regrouped layers. The `.affui` itself now holds the sprites, materials and a template.
 - Artboards: one `.affui` screen per artboard (coordinates relative to the artboard, artboard fill as the bottom layer).
 - "Demo Screens" sample (export of `affinity/samples/create-demo-screen.js`, two artboards) and EditMode tests that
   import it.

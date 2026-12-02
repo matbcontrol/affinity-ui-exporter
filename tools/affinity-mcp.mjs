@@ -5,7 +5,15 @@
 // Usage:
 //   node tools/affinity-mcp.mjs list                       # list tools with input schemas
 //   node tools/affinity-mcp.mjs call <tool> '<json-args>'  # call any tool
-//   node tools/affinity-mcp.mjs run <script.js> [out.json] # run a JS file via execute_script
+//   node tools/affinity-mcp.mjs run <script.js> [out.json] [--set key=value ...]
+//                                                          # run a JS file via execute_script
+//   node tools/affinity-mcp.mjs save <script.js> <title> [description]
+//                                                          # add a JS file to Affinity's Scripts library
+//
+// --set passes options to the script as the global SCRIPT_OPTIONS (values are parsed as JSON when they can be:
+// numbers, true/false, ["a","b"]; otherwise strings). Scripts run this way are not interactive, so the option
+// "dialog" defaults to false. Example:
+//   node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set documentTitle=Menu --set bakeScale=2
 //
 // Env: AFFINITY_MCP_URL (default http://localhost:6767/sse), AFFINITY_MCP_TIMEOUT_MS (default 120000)
 
@@ -154,7 +162,17 @@ function printResult(result, outFile) {
 }
 
 async function main() {
-  const [cmd, a1, a2] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const options = { dialog: false };
+  for (let i = args.indexOf('--set'); i >= 0; i = args.indexOf('--set')) {
+    const [key, ...rest] = (args[i + 1] ?? '').split('=');
+    const raw = rest.join('=');
+    let value = raw;
+    try { value = JSON.parse(raw); } catch { /* plain string */ }
+    if (key) options[key] = value;
+    args.splice(i, 2);
+  }
+  const [cmd, a1, a2] = args;
   const client = new SseMcpClient(BASE_URL);
   try {
     await client.connect();
@@ -174,10 +192,14 @@ async function main() {
         (tool.inputSchema?.required ?? []).find((k) => props[k]?.type === 'string') ??
         Object.keys(props).find((k) => props[k]?.type === 'string');
       if (!argName) throw new Error(`Cannot find script argument in ${JSON.stringify(tool.inputSchema)}`);
-      const script = readFileSync(a1, 'utf8');
+      const script = `globalThis.SCRIPT_OPTIONS = ${JSON.stringify(options)};\n` + readFileSync(a1, 'utf8');
       // The server refuses execute_script until the 'preamble' topic was read in this MCP session.
       await client.request('tools/call', { name: 'read_sdk_documentation_topic', arguments: { filename: 'preamble' } });
       printResult(await client.request('tools/call', { name: tool.name, arguments: { [argName]: script } }), a2);
+    } else if (cmd === 'save') {
+      // save <script.js> <title> [description]
+      const description = args[3] ?? '';
+      printResult(await client.request('tools/call', { name: 'save_script_to_library', arguments: { title: a2, description, code: readFileSync(a1, 'utf8') } }));
     } else if (cmd === 'docs') {
       // docs <outDir> <topic> [topic...]  — fetch several SDK documentation topics in one session
       const [outDir, ...topics] = process.argv.slice(3);
@@ -190,7 +212,7 @@ async function main() {
         console.log(`${topic}: ${text.length} chars${res?.isError ? ' (error)' : ''}`);
       }
     } else {
-      console.error('Usage: list | call <tool> <json> | run <script.js> [out.json] | docs <outDir> <topic...>');
+      console.error('Usage: list | call <tool> <json> | run <script.js> [out.json] [--set key=value ...] | save <script.js> <title> [description] | docs <outDir> <topic...>');
       process.exitCode = 1;
     }
   } finally {

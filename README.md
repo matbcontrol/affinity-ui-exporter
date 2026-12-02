@@ -21,7 +21,9 @@ Not affiliated with Canva. Affinity is a trademark of Canva.
    layout) next to the PNGs and stores a stable `unity.id` tag in each exported layer.
 2. A Unity package imports the `.affui` file as a prefab (ScriptedImporter): `Image` for baked runs,
    `TextMeshProUGUI` for text, `RectTransform`s in the document's layout.
-3. Programmers put their logic in a **Prefab Variant**; re-exports regenerate the base prefab without touching it.
+3. The `.affui` file keeps a regular `<Screen>.prefab` next to it in sync: objects are matched by their id, so re-exports
+   update positions, sprites and texts while the programmers' work in a **Prefab Variant** stays where it was, even when
+   the designer renames, reorders or regroups layers.
 
 Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -95,19 +97,33 @@ Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included
    (or **Install package from disk** and pick `package.json`).
 2. Import TextMesh Pro's essential resources if the project has not done it yet.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the export folder. It is copied to
-   `Assets/AffinityUI/<Document>/` and the `.affui` file becomes a prefab.
+   `Assets/AffinityUI/<Document>/`; each `<Screen>.affui` gets a `<Screen>.prefab` next to it.
 4. Put the prefab under a Canvas with a `CanvasScaler` (Scale With Screen Size, reference resolution = document size).
 5. Fonts: add the TTF/OTF files to the project, select them and choose
    **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. This creates a dynamic SDF font asset named
    after the font's PostScript name, registers it in the Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), links the
    weights of each family (so a bold word inside regular text uses the real bold font) and reimports all `.affui` files. Without a map entry the importer looks for a TMP font asset by PostScript name, then by
    family, and otherwise falls back with a warning.
-6. Write logic in a **Prefab Variant** of the imported prefab. Find elements from code by `AffinityNode.id`.
+6. Write logic in a **Prefab Variant** of `<Screen>.prefab`. Find elements from code by `AffinityNode.id`.
+
+### Re-exports and Prefab Variants
+
+Every import of a `.affui` updates `<Screen>.prefab` in place, matching objects by `AffinityNode.id` (the `unity.id` tag the
+exporter keeps in each Affinity layer):
+
+- **Updated from the design:** object names, order and parents, `RectTransform` layout, and the `Image`,
+  `TextMeshProUGUI` and `CanvasGroup` components. New layers are added; removed layers are deleted with everything
+  under them.
+- **Kept:** everything in Prefab Variants (property overrides, added components and children, active state), and
+  components or children added to the base prefab itself.
+
+Overrides survive renamed, reordered and regrouped layers because ids do not change. Copying a layer in Affinity
+gives the copy a new id on the next export. The package tests check this with a variant and a modified re-export.
 
 ### Demo Screens sample
 
 **Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screens → Import** copies an exported demo
-document (two artboards: a screen and a popup) into the project and imports them as prefabs. It was made with
+document (two artboards: a screen and a popup) into the project and creates a prefab for each. It was made with
 `affinity/samples/create-demo-screen.js`, which
 builds the same document in Affinity (font: Roboto), so you can also try the whole round trip yourself.
 

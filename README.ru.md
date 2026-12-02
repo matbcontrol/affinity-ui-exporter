@@ -17,7 +17,7 @@
 
 1. Скрипт внутри Affinity (JavaScript SDK, Affinity 3.3+) обходит слои, оставляет текст живым, остальное собирает в «прогоны» по порядку слоёв и просит Affinity отрендерить каждый в PNG. Рядом пишется `.affui` (раскладка в JSON), а в каждый экспортированный слой записывается тег `unity.id`.
 2. Пакет для Unity импортирует `.affui` как префаб (ScriptedImporter): `Image` для запечённых прогонов, `TextMeshProUGUI` для текста, `RectTransform` по раскладке документа.
-3. Программисты пишут логику в **Prefab Variant**; повторный экспорт перегенерирует базовый префаб, не трогая вариант.
+3. Рядом с каждым `.affui` лежит обычный `<Экран>.prefab`, который синхронизируется с макетом: объекты сопоставляются по id, поэтому повторный экспорт обновляет позиции, спрайты и тексты, а работа программистов в **Prefab Variant** остаётся на месте, даже если дизайнер переименовал, переставил или перегруппировал слои.
 
 Подробности и формат файла: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (на английском).
 
@@ -79,14 +79,23 @@ node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js
    `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter`
    (или **Install package from disk** и выбрать `package.json`).
 2. Импортировать TMP Essential Resources, если в проекте их ещё нет.
-3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выбрать папку экспорта. Она скопируется в `Assets/AffinityUI/<Документ>/`, а `.affui` станет префабом.
+3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выбрать папку экспорта. Она скопируется в `Assets/AffinityUI/<Документ>/`, и рядом с каждым `<Экран>.affui` появится `<Экран>.prefab`.
 4. Поставить префаб под Canvas с `CanvasScaler` (Scale With Screen Size, reference resolution равен размеру документа).
 5. Шрифты: положить TTF/OTF в проект, выделить их и выбрать **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**. Рядом появится динамический SDF-ассет с PostScript-именем шрифта, имя пропишется в Font Map (`Assets/AffinityUI/AffinityFontMap.asset`), начертания одного семейства свяжутся между собой (жирное слово внутри обычного текста возьмёт настоящий Bold), и все `.affui` переимпортируются. Без записи в карте импортёр ищет TMP-ассет по PostScript-имени, затем по семейству, а если не найдёт, берёт запасной шрифт и пишет предупреждение.
-6. Логику писать в **Prefab Variant** импортированного префаба. Найти элемент из кода можно по `AffinityNode.id`.
+6. Логику писать в **Prefab Variant** от `<Экран>.prefab`. Найти элемент из кода можно по `AffinityNode.id`.
+
+### Повторный экспорт и Prefab Variant
+
+Каждый импорт `.affui` обновляет `<Экран>.prefab` на месте, сопоставляя объекты по `AffinityNode.id` (тег `unity.id`, который экспортёр хранит в каждом слое Affinity):
+
+- **Обновляется из макета:** имена объектов, порядок и родители, раскладка `RectTransform`, компоненты `Image`, `TextMeshProUGUI` и `CanvasGroup`. Новые слои добавляются, удалённые удаляются вместе со всем, что под ними.
+- **Сохраняется:** всё, что сделано в Prefab Variant (изменённые свойства, добавленные компоненты и дочерние объекты, включённость), а также компоненты и объекты, добавленные прямо в базовый префаб.
+
+Правки переживают переименование, перестановку и перегруппировку слоёв, потому что id не меняется. Копия слоя в Affinity при следующем экспорте получает новый id. Тесты пакета проверяют это на варианте и изменённом повторном экспорте.
 
 ### Сэмпл Demo Screens
 
-**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screens → Import** копирует в проект экспорт демо-документа (два артборда: экран и всплывающее окно) и импортирует их как префабы. Он сделан скриптом `affinity/samples/create-demo-screen.js`, который строит тот же документ в Affinity (шрифт Roboto), так что весь путь можно пройти самому.
+**Window → Package Manager → Unity UI Exporter for Affinity → Samples → Demo Screens → Import** копирует в проект экспорт демо-документа (два артборда: экран и всплывающее окно) и создаёт префаб для каждого. Он сделан скриптом `affinity/samples/create-demo-screen.js`, который строит тот же документ в Affinity (шрифт Roboto), так что весь путь можно пройти самому.
 
 ### Linear color space и URP
 

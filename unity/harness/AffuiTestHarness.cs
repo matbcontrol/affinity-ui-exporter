@@ -65,7 +65,7 @@ public static class AffuiTestHarness
             {
                 string assetPath = path.Replace(Path.DirectorySeparatorChar, '/');
                 string screen = Path.GetFileNameWithoutExtension(assetPath);
-                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffinityUIExporter.Editor.AffuiPrefabSync.PrefabPathFor(assetPath));
                 if (prefab == null) throw new Exception("Import produced no prefab for " + assetPath);
                 File.WriteAllText(Path.Combine(outDir, screen + "_hierarchy.txt"), Dump(prefab.transform, 0), Encoding.UTF8);
                 Render(prefab, Path.Combine(outDir, screen + "_with_mock.png"), true);

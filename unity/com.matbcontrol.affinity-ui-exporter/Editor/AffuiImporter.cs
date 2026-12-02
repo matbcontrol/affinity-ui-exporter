@@ -13,13 +13,14 @@ using UnityEngine.UI;
 namespace AffinityUIExporter.Editor
 {
     /// <summary>
-    /// Imports a .affui bundle (written by affinity/exporter/export-to-unity.js) as a uGUI prefab.
+    /// Imports a .affui bundle (written by affinity/exporter/export-to-unity.js): baked sprites (read from the sibling
+    /// "&lt;name&gt;_assets~" folder), materials and a generated uGUI hierarchy ("template") become sub-assets, and
+    /// <see cref="AffuiPrefabSync"/> then creates or updates "&lt;name&gt;.prefab" next to the file from that template.
     /// Layout is in Affinity document pixels (Y down); the prefab root has the screen size, and every element is
     /// anchored to the top-left corner of its parent. Use a CanvasScaler whose reference resolution equals the
     /// Affinity document size.
-    /// Baked sprites are read from the sibling "&lt;name&gt;_assets~" folder and stored as sub-assets.
     /// </summary>
-    [ScriptedImporter(7, "affui")]
+    [ScriptedImporter(9, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -83,7 +84,12 @@ namespace AffinityUIExporter.Editor
                     var mockRoot = CreateRect("_Mockup (editor only)", rootRt, new Rect(0, 0, width, height), Vector2.zero);
                     mockRoot.gameObject.tag = "EditorOnly";
                     mockRoot.gameObject.SetActive(false);
-                    foreach (var m in mocks) CreateImage(m, mockRoot, Vector2.zero, "mock", trim: false);
+                    AddNode(mockRoot.gameObject, MockupId, "mockup");
+                    for (int i = 0; i < mocks.Count; i++)
+                    {
+                        var image = CreateImage(mocks[i], mockRoot, Vector2.zero, "mock", trim: false);
+                        if (image != null) AddNode(image.gameObject, MockupId + "/" + i, "mock");
+                    }
                 }
             }
 
@@ -99,8 +105,27 @@ namespace AffinityUIExporter.Editor
                     ctx.LogImportWarning(string.IsNullOrEmpty(layer) ? $"[Affinity] {J.Str(r, "message")}" : $"[Affinity] {layer}: {J.Str(r, "message")}");
                 }
 
-            ctx.AddObjectToAsset("root", root);
-            ctx.SetMainObject(root);
+            // The generated hierarchy is a template: AffuiPrefabSync copies it into "<Screen>.prefab" by element id, so
+            // overrides in Prefab Variants survive renamed and regrouped layers (see there).
+            root.name = J.Str(screen, "name", Path.GetFileNameWithoutExtension(ctx.assetPath));
+            ctx.AddObjectToAsset("template", root);
+
+            var main = ScriptableObject.CreateInstance<AffuiScreen>();
+            main.name = root.name;
+            main.screenName = root.name;
+            main.size = new Vector2(width, height);
+            main.prefabPath = AffuiPrefabSync.PrefabPathFor(ctx.assetPath);
+            ctx.AddObjectToAsset("screen", main);
+            ctx.SetMainObject(main);
+        }
+
+        public const string MockupId = "_mockup";
+
+        private static void AddNode(GameObject go, string id, string kind)
+        {
+            var node = go.AddComponent<AffinityNode>();
+            node.id = id;
+            node.kind = kind;
         }
 
         // ------------------------------------------------------------------ hierarchy
@@ -122,7 +147,7 @@ namespace AffinityUIExporter.Editor
                 }
                 if (rt == null) continue;
 
-                // unique sibling names keep generated file ids stable and readable
+                // unique sibling names keep the hierarchy readable
                 string baseName = rt.name;
                 siblingNames.TryGetValue(baseName, out int n);
                 siblingNames[baseName] = n + 1;

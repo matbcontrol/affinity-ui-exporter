@@ -106,7 +106,18 @@ Readers must ignore unknown fields. Breaking changes increase `version`.
 
 ## Importer (Unity side)
 
-`unity/com.matbcontrol.affinity-ui-exporter`, `ScriptedImporter` for `.affui`.
+`unity/com.matbcontrol.affinity-ui-exporter`: `AffuiImporter` (`ScriptedImporter` for `.affui`) and `AffuiPrefabSync`.
+
+The importer builds the uGUI hierarchy described below as a **template** sub-asset of the `.affui` (with the sprites and
+materials), and `AffuiPrefabSync` (an `AssetPostprocessor`) then updates a regular `<Screen>.prefab` next to it.
+The two steps exist because objects inside a prefab produced by a ScriptedImporter get file ids derived from their
+names and hierarchy path, which Unity recomputes on every import (explicit identifiers for hierarchy objects are
+ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
+prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
+ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
+`CanvasGroup`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+
+Template contents:
 
 - Root `RectTransform` of screen size; children anchored and pivoted top-left:
   `anchoredPosition = (x − parent.x, −(y − parent.y))`. Everything is on the `UI` layer.
