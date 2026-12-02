@@ -1,0 +1,590 @@
+// Affinity -> Unity UI exporter (v0.1, MVP).
+//
+// Runs inside Affinity 3.3+ (Scripts panel or MCP execute_script) against the CURRENT document.
+// Output: <Desktop>/AffinityExport/<DocTitle>/
+//   <DocTitle>.affui              JSON layout (format v1, see DESIGN.md)
+//   <DocTitle>_assets~/*.png      baked sprites (folder ends with "~" so Unity does not import it on its own)
+//   <DocTitle>_assets~/_preview.png  full screen render, reference for visual diff
+//
+// What it does:
+//   * walks the visible layer tree bottom-to-top;
+//   * text stays LIVE (TextMeshPro in Unity): content, per-run font/size/colour/tracking, alignment, effects;
+//   * everything else is BAKED by Affinity's own renderer into PNG "runs" (consecutive decorative layers
+//     rendered together, so all effects and blend modes are exact);
+//   * groups that contain live text are kept as containers, unless the group itself has effects, masks or a
+//     non-normal blend: then it is baked whole (the text inside gets baked too, and the report says so);
+//   * full-screen rasters at the bottom of the screen are treated as mock-up backgrounds and not exported
+//     (exported to _assets~ as reference only);
+//   * writes a persistent id into every exported layer as the node tag "unity.id" (one undo step).
+//     THE DOCUMENT BECOMES MODIFIED: the designer saves it so ids survive.
+//
+// Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text only for now).
+//
+// Never saves, closes or edits geometry. Restores the user's selection at the end.
+
+const { Document, FileExportOptions, FileExportArea } = require('/document.js');
+const { Selection } = require('/selections.js');
+const { Application } = require('/application.js');
+const { DocumentCommand, CompoundCommandBuilder } = require('/commands.js');
+const { File } = require('/fs.js');
+const { FileSystemApi } = require('affinity:fs');
+const { NodeApi } = require('affinity:dom');
+const Common = require('affinity:common');
+const FillsNative = require('affinity:fills');
+const LayerFxNative = require('affinity:layereffects');
+const LineNative = require('affinity:linestyles');
+const StoryNative = require('affinity:story');
+const FontsNative = require('affinity:fonts');
+
+const CONFIG = {
+  documentTitle: null, // null = current document; otherwise the title of an open document
+  outFolder: 'AffinityExport',
+  bakeScale: 1, // 1 = document pixels; 2 = @2x sprites (layout stays in document pixels)
+  writeIds: true,
+  idKey: 'unity.id',
+  autoMockCoverage: 0.9, // bottom-level rasters covering >= 90% of the screen are mock backgrounds
+  exportPreview: true,
+};
+
+const SEPARABLE_BLENDS = new Set(['Normal', 'Add', 'Screen', 'Multiply']);
+const LIVE_TEXT_FX = new Set(['OuterShadow', 'OuterGlow', 'Outline']);
+
+// ---------------------------------------------------------------- helpers
+
+const report = [];
+function warn(node, message, level = 'warning') {
+  report.push({ level, layer: node ? pathOf(node) : null, message });
+}
+
+function safe(fn, fallback) {
+  try {
+    const v = fn();
+    return v === undefined ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function enumName(E, v) {
+  if (v === null || v === undefined || !E) return null;
+  const raw = typeof v === 'object' && 'value' in v ? v.value : v;
+  for (const k of E.keys) {
+    const ev = E[k];
+    if (ev === v || (ev && ev.value === raw) || ev === raw) return k;
+  }
+  return String(raw);
+}
+
+function hex(colour, alphaMul = 1) {
+  const c = safe(() => colour.rgba8, null);
+  if (!c) return null;
+  const h = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return '#' + h(c.r) + h(c.g) + h(c.b) + h(c.alpha * alphaMul);
+}
+
+function children(node) {
+  const list = [];
+  let c = safe(() => node.firstChild, null);
+  while (c) {
+    list.push(c);
+    c = safe(() => c.nextSibling, null);
+  }
+  return list;
+}
+
+const parentPath = new Map();
+function pathOf(node) {
+  return parentPath.get(String(node.nodeId)) || safe(() => node.description, '?');
+}
+
+function tagsOf(node) {
+  const name = safe(() => node.description, '') || '';
+  const tags = {};
+  for (const m of name.matchAll(/\[([a-z]+)(?::([^\]]*))?\]/gi)) tags[m[1].toLowerCase()] = m[2] === undefined ? true : m[2];
+  return tags;
+}
+
+function cleanName(node) {
+  return (safe(() => node.description, '') || '').replace(/\s*\[[^\]]*\]\s*/g, ' ').trim() || 'Layer';
+}
+
+function exactBox(node) {
+  const b = safe(() => NodeApi.getExactSpreadVisibleBox(node.handle, false, false), null);
+  if (!b || !isFinite(b.x) || !isFinite(b.y) || !(b.width > 0) || !(b.height > 0) || Math.abs(b.x) > 1e7) return null;
+  return b;
+}
+
+function snappedRect(nodes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of nodes) {
+    const b = exactBox(n);
+    if (!b) continue;
+    x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+  }
+  if (!isFinite(x0)) return null;
+  const x = Math.floor(x0), y = Math.floor(y0);
+  return { x, y, w: Math.ceil(x1) - x, h: Math.ceil(y1) - y };
+}
+
+function rectOf(b) {
+  return b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+}
+
+function unionRects(rects) {
+  const rs = rects.filter(Boolean);
+  if (!rs.length) return null;
+  const x0 = Math.min(...rs.map((r) => r.x)), y0 = Math.min(...rs.map((r) => r.y));
+  const x1 = Math.max(...rs.map((r) => r.x + r.w)), y1 = Math.max(...rs.map((r) => r.y + r.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+const cls = (n) => (n && n.constructor && n.constructor.name) || 'Unknown';
+const isText = (n) => /TextNode$/.test(cls(n));
+const isGroup = (n) => cls(n) === 'GroupNode' || cls(n) === 'ContainerNode';
+const isRaster = (n) => cls(n) === 'RasterNode' || cls(n) === 'ImageNode';
+const blendOf = (n) => enumName(Common.BlendMode, safe(() => n.blendMode, null)) || 'Normal';
+
+function visibleEffects(node) {
+  const lfx = safe(() => node.layerEffectsInterface, null);
+  if (!lfx || !safe(() => lfx.hasAnyVisibleEffects, false)) return [];
+  return (safe(() => lfx.effects, []) || []).filter((e) => safe(() => e.enabled, true));
+}
+
+function hasEnclosures(node) {
+  return (safe(() => [...node.enclosures], []) || []).length > 0;
+}
+
+// ---------------------------------------------------------------- ids
+
+const usedIds = new Set();
+const pendingTags = []; // [node, id]
+function newId() {
+  let id;
+  do id = 'u' + Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 6);
+  while (usedIds.has(id));
+  return id;
+}
+
+function idFor(node) {
+  const existing = safe(() => (node.hasKey(CONFIG.idKey) ? node.getValueForKey(CONFIG.idKey) : null), null);
+  if (existing && !usedIds.has(existing)) {
+    usedIds.add(existing);
+    return existing;
+  }
+  if (existing) warn(node, `duplicate ${CONFIG.idKey} "${existing}" (copied layer?), assigned a new id`, 'info');
+  const id = newId();
+  usedIds.add(id);
+  pendingTags.push([node, id]);
+  return id;
+}
+
+// ---------------------------------------------------------------- text
+
+function dumpEffect(fx) {
+  const type = enumName(LayerFxNative.LayerEffectType, safe(() => fx.type, null));
+  const e = {
+    type,
+    opacity: safe(() => fx.opacity, 1),
+    blend: enumName(Common.BlendMode, safe(() => fx.blendMode, null)),
+  };
+  for (const k of ['radius', 'intensity', 'angle', 'offset']) {
+    const v = safe(() => fx[k], undefined);
+    if (typeof v === 'number') e[k] = v;
+  }
+  const col = safe(() => fx.colour, null);
+  if (col) e.colour = hex(col);
+  const align = safe(() => fx.alignment, null);
+  if (align !== null) e.alignment = enumName(LineNative.StrokeAlignment, align);
+  return e;
+}
+
+function fillColour(fd) {
+  if (!fd) return null;
+  const fill = safe(() => fd.fill, null);
+  const type = enumName(FillsNative.FillType, safe(() => fd.fillType, null));
+  if (type === 'Solid') return { colour: hex(safe(() => fill.colour, null)), gradient: false };
+  if (type === 'Gradient') {
+    const stops = safe(() => fill.gradient.stops, []);
+    return { colour: stops.length ? hex(stops[0].colour) : null, gradient: true };
+  }
+  return { colour: null, gradient: type !== 'None' && type !== null };
+}
+
+// ---------------------------------------------------------------- fonts
+
+// PostScript name -> { ps, family, live, baked }. Missing fonts are reported: Affinity silently draws a substitute,
+// so the preview and every baked sprite with that text would use the wrong font.
+const fontsUsed = new Map();
+function noteFont(ps, family, live) {
+  if (!ps) return;
+  const f = fontsUsed.get(ps) || { ps, family, live: 0, baked: 0 };
+  if (live) f.live++; else f.baked++;
+  fontsUsed.set(ps, f);
+}
+
+let installedPs = null;
+function isFontInstalled(ps) {
+  if (!installedPs) {
+    installedPs = new Set();
+    safe(() => FontsNative.FontFamilyApi.enumerate((fam) => {
+      FontsNative.FontFamilyApi.enumerateFonts(fam, (font) => { installedPs.add(String(FontsNative.FontApi.getPostscriptName(font)).toLowerCase()); return 0; });
+      return 0;
+    }), null);
+  }
+  return installedPs.size === 0 || installedPs.has(String(ps).toLowerCase()); // empty set = enumeration unavailable, do not warn
+}
+
+function storyFonts(story) {
+  const out = [];
+  const len = safe(() => story.length, 0);
+  let pos = 0, guard = 0;
+  while (story && pos < len && guard++ < 500) {
+    const end = Math.max(pos + 1, safe(() => story.getGlyphAttsRunEnd(pos, len), len));
+    const font = safe(() => story.getGlyphAtts(pos).font, null);
+    if (font) out.push({ ps: safe(() => font.postscriptName, null), family: safe(() => font.familyName, null) });
+    pos = end;
+  }
+  return out;
+}
+
+// fonts of visible text inside layers that get baked
+function collectBakedFonts(node) {
+  if (safe(() => node.isVisible, true) === false) return;
+  if (isText(node)) for (const f of storyFonts(safe(() => node.story, null))) noteFont(f.ps, f.family, false);
+  for (const c of children(node)) collectBakedFonts(c);
+}
+
+function textNode(node, id) {
+  const story = safe(() => node.story, null);
+  const kind = cls(node) === 'FrameTextNode' ? 'frame' : 'art';
+  // Art text: glyphs are scaled by the full base->spread transform. Frame text: the node transform only resizes
+  // the frame, glyphs are scaled by the parents only (localToSpreadTransform).
+  const xf = kind === 'art' ? safe(() => node.baseToSpreadTransform, null) : safe(() => node.localToSpreadTransform, null);
+  const d = xf && xf.data ? xf.data : null;
+  const scale = d ? Math.sqrt(Math.abs(d[0] * d[4] - d[1] * d[3])) : 1;
+  if (d) {
+    const sx = Math.hypot(d[0], d[3]), sy = Math.hypot(d[1], d[4]);
+    if (Math.abs(sx - sy) / Math.max(sx, sy) > 0.02) warn(node, `text is scaled non-uniformly (${sx.toFixed(3)} x ${sy.toFixed(3)}); exported with the average scale`);
+    if (Math.abs(d[1]) + Math.abs(d[3]) > 1e-3) warn(node, 'text is rotated or skewed; not supported yet, exported unrotated');
+  }
+
+  const len = safe(() => story.length, 0);
+  const runs = [];
+  let pos = 0;
+  let guard = 0;
+  while (story && pos < len && guard++ < 500) {
+    const end = Math.max(pos + 1, safe(() => story.getGlyphAttsRunEnd(pos, len), len));
+    const a = safe(() => story.getGlyphAtts(pos), null);
+    const font = a ? safe(() => a.font, null) : null;
+    const fc = a ? fillColour(safe(() => a.brushFill, null)) : null;
+    if (fc && fc.gradient) warn(node, 'gradient text fill exported as its first colour');
+    noteFont(safe(() => font.postscriptName, null), safe(() => font.familyName, null), true);
+    runs.push({
+      text: safe(() => story.getText(pos, end - pos), ''),
+      font: { ps: safe(() => font.postscriptName, null), family: safe(() => font.familyName, null) },
+      size: (safe(() => a.height, 0) || 0) * scale,
+      tracking: safe(() => a.characterSpacing, 0) || 0,
+      colour: fc ? fc.colour : null,
+    });
+    pos = end;
+  }
+
+  const p = safe(() => story.getParagraphAtts(0), null);
+  const paraKey = (q) => q ? [enumName(StoryNative.ParagraphAlignXType, safe(() => q.alignXType, null)), enumName(StoryNative.ParagraphLeadingType, safe(() => q.leadingType, null)), safe(() => q.relativeLeading, null), safe(() => q.absoluteLeading, null), safe(() => q.spaceBefore, null), safe(() => q.spaceAfter, null)].join('|') : '';
+  for (let at = safe(() => story.getParagraphAttsRunEnd(0, len), len), g = 0; at < len && g < 200; g++) {
+    const q = safe(() => story.getParagraphAtts(at), null);
+    if (paraKey(q) !== paraKey(p)) { warn(node, 'paragraphs use different alignment, leading or spacing; settings of the first paragraph are exported'); break; }
+    at = Math.max(at + 1, safe(() => story.getParagraphAttsRunEnd(at, len), len));
+  }
+  const effects = visibleEffects(node).map(dumpEffect);
+  for (const e of effects) {
+    if (!LIVE_TEXT_FX.has(e.type)) warn(node, `text effect ${e.type} is not reproduced live yet (TextMeshPro)`);
+  }
+  const blend = blendOf(node);
+  if (blend !== 'Normal') warn(node, `text layer blend ${blend} is approximated`);
+
+  return {
+    kind: 'text',
+    id,
+    name: cleanName(node),
+    rect: rectOf(safe(() => node.spreadBaseBox, null)),
+    textKind: kind,
+    text: safe(() => node.text, ''),
+    runs,
+    align: enumName(StoryNative.ParagraphAlignXType, p ? safe(() => p.alignXType, null) : null) || 'Left',
+    leading: p ? { type: enumName(StoryNative.ParagraphLeadingType, safe(() => p.leadingType, null)), relative: safe(() => p.relativeLeading, null), absolute: (safe(() => p.absoluteLeading, 0) || 0) * scale, modern: safe(() => p.useModernLeading, null) } : null,
+    paragraphSpacing: p ? { before: (safe(() => p.spaceBefore, 0) || 0) * scale, after: (safe(() => p.spaceAfter, 0) || 0) * scale } : null,
+    opacity: safe(() => node.globalOpacity, 1),
+    blend,
+    effects,
+  };
+}
+
+// ---------------------------------------------------------------- classification
+
+// Reasons a text layer would look wrong as live TextMeshPro text. Such text is baked unless tagged [live].
+function liveTextBlockers(node) {
+  const reasons = [];
+  for (const e of visibleEffects(node)) {
+    const type = enumName(LayerFxNative.LayerEffectType, safe(() => e.type, null));
+    if (!LIVE_TEXT_FX.has(type)) reasons.push(type);
+  }
+  const blend = blendOf(node);
+  if (blend !== 'Normal') reasons.push('blend ' + blend);
+  return [...new Set(reasons)];
+}
+
+function isLiveText(node) {
+  if (!isText(node)) return false;
+  const tags = tagsOf(node);
+  if (tags.bake) return false;
+  return tags.live || liveTextBlockers(node).length === 0;
+}
+
+function containsLive(node) {
+  if (isText(node)) return isLiveText(node);
+  if (!isGroup(node) || tagsOf(node).bake) return false;
+  return children(node).some((c) => safe(() => c.isVisible, true) !== false && containsLive(c));
+}
+
+function groupIsSplittable(node) {
+  const reasons = [];
+  if (visibleEffects(node).length) reasons.push('layer effects');
+  if (hasEnclosures(node)) reasons.push('mask/adjustment');
+  const blend = blendOf(node);
+  if (blend !== 'Normal') reasons.push(`blend ${blend}`);
+  return reasons;
+}
+
+// ---------------------------------------------------------------- walk
+
+const screen = { w: 0, h: 0 };
+const runsToBake = []; // { entry, nodes }
+const mocks = [];
+
+function walkContainer(container, out, depth, isScreenRoot) {
+  let run = null;
+  const flush = () => {
+    if (run && run.nodes.length) {
+      const entry = { kind: 'bake', id: idFor(run.nodes[0]), name: run.nodes.map(cleanName).join(' + ').slice(0, 80), rect: null, image: null, blend: run.blend || 'Normal', opacity: 1, sources: run.nodes.map(pathOf) };
+      runsToBake.push({ entry, nodes: run.nodes });
+      out.push(entry);
+    }
+    run = null;
+  };
+
+  for (const node of children(container)) {
+    parentPath.set(String(node.nodeId), (parentPath.get(String(container.nodeId)) || '') + '/' + safe(() => node.description, '?'));
+    if (safe(() => node.isVisible, true) === false) continue;
+    const tags = tagsOf(node);
+    if (tags.mock) {
+      mocks.push(node);
+      continue;
+    }
+    if (!exactBox(node) && !isGroup(node)) continue; // empty layers (e.g. 0x0 adjustments)
+
+    if (isScreenRoot && isRaster(node) && !tags.bake && !tags.live) {
+      const b = exactBox(node);
+      if (b && b.width * b.height >= CONFIG.autoMockCoverage * screen.w * screen.h) {
+        warn(node, 'full-screen raster treated as mock-up background, not exported (tag [bake] to keep it)', 'info');
+        mocks.push(node);
+        continue;
+      }
+    }
+
+    if (isText(node) && isLiveText(node)) {
+      flush();
+      out.push(textNode(node, idFor(node)));
+      continue;
+    }
+    if (isText(node) && !tags.bake) {
+      warn(node, `text baked to keep its look (${liveTextBlockers(node).join(', ')}); tag the layer [live] if code must change it`, 'info');
+    }
+
+    if (isGroup(node) && containsLive(node)) {
+      const blockers = groupIsSplittable(node);
+      if (!blockers.length) {
+        flush();
+        const group = { kind: 'group', id: idFor(node), name: cleanName(node), opacity: safe(() => node.globalOpacity, 1), children: [] };
+        walkContainer(node, group.children, depth + 1, false);
+        out.push(group);
+        continue;
+      }
+      const texts = [];
+      (function collect(n) { for (const c of children(n)) { if (isText(c)) texts.push(cleanName(c)); else if (isGroup(c)) collect(c); } })(node);
+      warn(node, `group has ${blockers.join(', ')}; baked whole, so text inside is baked too: ${texts.join(', ')}`);
+    }
+
+    // decorative node -> bake
+    const blend = blendOf(node);
+    if (blend !== 'Normal') {
+      if (SEPARABLE_BLENDS.has(blend)) {
+        flush();
+        run = { nodes: [node], blend };
+        flush();
+      } else if (run && run.nodes.length) {
+        run.nodes.push(node); // backdrop-dependent blend: bake together with what is below it
+      } else {
+        // previous emitted bake in this container (across live text) is the best backdrop we have
+        const prev = [...out].reverse().find((e) => e.kind === 'bake' && e.blend === 'Normal');
+        const prevRun = prev && runsToBake.find((r) => r.entry === prev);
+        if (prevRun) {
+          prevRun.nodes.push(node);
+          prev.sources.push(pathOf(node));
+          warn(node, `blend ${blend} needs its backdrop: baked into "${prev.name}" (drawn below the live text in between)`, 'info');
+        } else {
+          run = { nodes: [node] };
+          flush();
+          warn(node, `blend ${blend} baked without its backdrop; colours will differ`);
+        }
+      }
+      continue;
+    }
+    if (!run || run.blend) {
+      flush();
+      run = { nodes: [] };
+    }
+    run.nodes.push(node);
+  }
+  flush();
+}
+
+function computeGroupRects(entries) {
+  for (const e of entries) if (e.kind === 'group') {
+    computeGroupRects(e.children);
+    e.rect = unionRects(e.children.map((c) => c.rect));
+  }
+}
+
+// ---------------------------------------------------------------- output
+
+function writeText(path, text) {
+  const f = File.create(path, 'w');
+  f.writeStringAsUtf8(text);
+  f.close();
+}
+
+function exportNodes(doc, nodes, file, rect) {
+  doc.selection = Selection.create(doc, nodes);
+  const area = FileExportArea.createForSelection(doc.selection);
+  const opts = FileExportOptions.createWithPresetName('PNG');
+  const size = CONFIG.bakeScale === 1 ? null : { width: rect.w * CONFIG.bakeScale, height: rect.h * CONFIG.bakeScale };
+  let error = null;
+  doc.export(file, opts, area, size).enumerate((rec) => {
+    const msg = safe(() => rec.errorMessage, null);
+    if (msg) error = msg;
+    return 0;
+  });
+  return error;
+}
+
+const sanitize = (s) => s.replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'layer';
+
+function main() {
+  const t0 = Date.now();
+  const doc = CONFIG.documentTitle ? Document.all.find((d) => d.title === CONFIG.documentTitle) : Document.current;
+  if (!doc) throw new Error(CONFIG.documentTitle ? 'Document not open: ' + CONFIG.documentTitle : 'No open document');
+  screen.w = doc.widthPixels;
+  screen.h = doc.heightPixels;
+
+  const title = sanitize(doc.title || 'Screen');
+  const dir = Application.userDesktopPath + '/' + CONFIG.outFolder + '/' + title;
+  const assets = dir + '/' + title + '_assets~';
+  // start from an empty assets folder so renamed runs do not leave stale sprites behind
+  if (safe(() => FileSystemApi.exists(assets), false)) FileSystemApi.removeAll(assets);
+  FileSystemApi.createDirectories(assets);
+
+  const originalSelection = doc.selection;
+  const spread = doc.currentSpread;
+  parentPath.set(String(spread.nodeId), '');
+
+  const rootChildren = [];
+  walkContainer(spread, rootChildren, 0, true);
+
+  // bake runs
+  let index = 0;
+  for (const r of runsToBake) {
+    for (const n of r.nodes) collectBakedFonts(n);
+    const rect = snappedRect(r.nodes);
+    if (!rect) {
+      warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
+      r.entry.skip = true;
+      continue;
+    }
+    const file = `${String(++index).padStart(3, '0')}_${sanitize(r.entry.name)}.png`;
+    const error = exportNodes(doc, r.nodes, assets + '/' + file, rect);
+    if (error) warn(r.nodes[0], 'export failed: ' + error, 'error');
+    Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale });
+  }
+  const prune = (list) => list.filter((e) => !e.skip).map((e) => (e.kind === 'group' ? Object.assign(e, { children: prune(e.children) }) : e));
+  const tree = prune(rootChildren);
+  computeGroupRects(tree);
+
+  // mock-ups and preview, for reference only
+  const mockEntries = [];
+  for (const m of mocks) {
+    const rect = snappedRect([m]);
+    if (!rect) continue;
+    const file = `_mock_${String(mockEntries.length + 1).padStart(2, '0')}_${sanitize(cleanName(m))}.png`;
+    exportNodes(doc, [m], assets + '/' + file, rect);
+    mockEntries.push({ name: cleanName(m), rect, image: file, scale: CONFIG.bakeScale });
+  }
+  if (CONFIG.exportPreview) {
+    const opts = FileExportOptions.createWithPresetName('PNG');
+    const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
+    doc.export(assets + '/_preview.png', opts, FileExportArea.createForCurrentSpread(), size);
+  }
+
+  doc.selection = originalSelection.length ? originalSelection : null;
+
+  const fonts = [...fontsUsed.values()].map((f) => Object.assign(f, { installed: isFontInstalled(f.ps) }));
+  for (const f of fonts.filter((x) => !x.installed)) {
+    warn(null, `font "${f.ps}" (${f.family}) is not installed in Affinity: Affinity draws a substitute, so _preview.png` +
+      (f.baked ? ` and ${f.baked} baked text run(s)` : '') + ' use the wrong font. Install it, restart Affinity and export again.', 'error');
+  }
+
+  // persistent ids, one undo step
+  if (CONFIG.writeIds && pendingTags.length) {
+    const builder = CompoundCommandBuilder.create();
+    for (const [node, id] of pendingTags) builder.addCommand(DocumentCommand.createSetTagValueForKey(Selection.create(doc, node), CONFIG.idKey, id));
+    doc.executeCommand(builder.createCommand());
+  }
+
+  const bundle = {
+    format: 'affui',
+    version: 1,
+    generator: 'Unity UI Exporter for Affinity 0.1.0',
+    exportedAt: new Date().toISOString(),
+    source: { title: doc.title, path: doc.path },
+    screen: { name: title, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale },
+    assetsFolder: title + '_assets~',
+    preview: CONFIG.exportPreview ? '_preview.png' : null,
+    mocks: mockEntries,
+    fonts,
+    root: tree,
+    report,
+  };
+  writeText(dir + '/' + title + '.affui', JSON.stringify(bundle, null, 1));
+
+  const count = (list, k) => list.reduce((n, e) => n + (e.kind === k ? 1 : 0) + (e.children ? count(e.children, k) : 0), 0);
+  return {
+    ok: true,
+    dir,
+    seconds: (Date.now() - t0) / 1000,
+    texts: count(tree, 'text'),
+    bakes: count(tree, 'bake'),
+    groups: count(tree, 'group'),
+    mocks: mockEntries.length,
+    idsWritten: CONFIG.writeIds ? pendingTags.length : 0,
+    warnings: report.filter((r) => r.level !== 'info').length,
+    missingFonts: fonts.filter((f) => !f.installed).map((f) => f.ps),
+    documentModified: safe(() => doc.isDirty, null),
+  };
+}
+
+try {
+  console.log(JSON.stringify(main()));
+} catch (e) {
+  console.log(JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e), stack: String(e && e.stack) }));
+}

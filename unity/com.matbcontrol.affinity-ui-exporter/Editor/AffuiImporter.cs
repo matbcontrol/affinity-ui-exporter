@@ -1,0 +1,519 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using TMPro;
+using UnityEditor;
+using UnityEditor.AssetImporters;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace AffinityUIExporter.Editor
+{
+    /// <summary>
+    /// Imports a .affui bundle (written by affinity/exporter/export-to-unity.js) as a uGUI prefab.
+    /// Layout is in Affinity document pixels (Y down); the prefab root has the screen size, and every element is
+    /// anchored to the top-left corner of its parent. Use a CanvasScaler whose reference resolution equals the
+    /// Affinity document size.
+    /// Baked sprites are read from the sibling "&lt;name&gt;_assets~" folder and stored as sub-assets.
+    /// </summary>
+    [ScriptedImporter(6, "affui")]
+    public sealed class AffuiImporter : ScriptedImporter
+    {
+        private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
+        private const string TextShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/TMP_SDF_Affinity.shader";
+        private const int UILayer = 5; // built-in "UI" layer, drawn by AffinityGammaUIFeature in Linear URP projects
+
+        [Tooltip("Crop fully transparent borders of baked sprites and move the element accordingly.")]
+        public bool trimTransparentBorders = true;
+
+        [Tooltip("Add the mock-up background from Affinity as a disabled, EditorOnly child for alignment checks.")]
+        public bool includeMockReference = true;
+
+        [Tooltip("Font used when an Affinity font cannot be resolved. Empty = TMP default font.")]
+        public TMP_FontAsset fallbackFont;
+
+        private AssetImportContext _ctx;
+        private string _assetsDir;
+        private float _bakeScale = 1f;
+        private readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
+        private readonly Dictionary<string, TMP_FontAsset> _fontCache = new Dictionary<string, TMP_FontAsset>();
+        private readonly HashSet<string> _usedIdentifiers = new HashSet<string>();
+        private List<AffuiFontMap> _fontMaps;
+        private Shader _blendShader;
+        private Shader _textShader;
+
+        public override void OnImportAsset(AssetImportContext ctx)
+        {
+            _ctx = ctx;
+            _materials.Clear();
+            _fontCache.Clear();
+            _usedIdentifiers.Clear();
+
+            var data = MiniJson.Parse(File.ReadAllText(ctx.assetPath, Encoding.UTF8)) as Dictionary<string, object>;
+            if (data == null || J.Str(data, "format") != "affui")
+                throw new InvalidDataException("Not an .affui bundle");
+
+            var screen = J.Obj(data, "screen");
+            float width = J.Num(screen, "width"), height = J.Num(screen, "height");
+            _bakeScale = Mathf.Max(0.01f, J.Num(screen, "bakeScale", 1f));
+            _assetsDir = Path.Combine(Path.GetDirectoryName(ctx.assetPath) ?? "", J.Str(data, "assetsFolder", ""));
+
+            ctx.DependsOnSourceAsset(BlendShaderPath);
+            _blendShader = AssetDatabase.LoadAssetAtPath<Shader>(BlendShaderPath);
+            ctx.DependsOnSourceAsset(TextShaderPath);
+            _textShader = AssetDatabase.LoadAssetAtPath<Shader>(TextShaderPath);
+            _fontMaps = AssetDatabase.FindAssets("t:" + nameof(AffuiFontMap))
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Select(p => { ctx.DependsOnSourceAsset(p); return AssetDatabase.LoadAssetAtPath<AffuiFontMap>(p); })
+                .Where(m => m != null).ToList();
+
+            var root = new GameObject(J.Str(screen, "name", Path.GetFileNameWithoutExtension(ctx.assetPath)), typeof(RectTransform)) { layer = UILayer };
+            var rootRt = (RectTransform)root.transform;
+            rootRt.anchorMin = rootRt.anchorMax = rootRt.pivot = new Vector2(0.5f, 0.5f);
+            rootRt.sizeDelta = new Vector2(width, height);
+
+            if (includeMockReference)
+            {
+                var mocks = J.Arr(data, "mocks");
+                if (mocks != null && mocks.Count > 0)
+                {
+                    var mockRoot = CreateRect("_Mockup (editor only)", rootRt, new Rect(0, 0, width, height), Vector2.zero);
+                    mockRoot.gameObject.tag = "EditorOnly";
+                    mockRoot.gameObject.SetActive(false);
+                    foreach (var m in mocks) CreateImage(m, mockRoot, Vector2.zero, "mock", trim: false);
+                }
+            }
+
+            BuildChildren(J.Arr(data, "root"), rootRt, Vector2.zero);
+
+            var report = J.Arr(data, "report");
+            if (report != null)
+                foreach (var r in report)
+                {
+                    string level = J.Str(r, "level", "info");
+                    if (level == "info") continue;
+                    string layer = J.Str(r, "layer");
+                    ctx.LogImportWarning(string.IsNullOrEmpty(layer) ? $"[Affinity] {J.Str(r, "message")}" : $"[Affinity] {layer}: {J.Str(r, "message")}");
+                }
+
+            ctx.AddObjectToAsset("root", root);
+            ctx.SetMainObject(root);
+        }
+
+        // ------------------------------------------------------------------ hierarchy
+
+        private void BuildChildren(List<object> entries, RectTransform parent, Vector2 parentOrigin)
+        {
+            if (entries == null) return;
+            var siblingNames = new Dictionary<string, int>();
+            foreach (var e in entries)
+            {
+                string kind = J.Str(e, "kind");
+                RectTransform rt;
+                switch (kind)
+                {
+                    case "group": rt = CreateGroup(e, parent, parentOrigin); break;
+                    case "bake": rt = CreateImage(e, parent, parentOrigin, "bake", trimTransparentBorders); break;
+                    case "text": rt = CreateText(e, parent, parentOrigin); break;
+                    default: _ctx.LogImportWarning($"Unknown element kind '{kind}'"); continue;
+                }
+                if (rt == null) continue;
+
+                // unique sibling names keep generated file ids stable and readable
+                string baseName = rt.name;
+                siblingNames.TryGetValue(baseName, out int n);
+                siblingNames[baseName] = n + 1;
+                if (n > 0) rt.name = $"{baseName} ({n + 1})";
+
+                var marker = rt.gameObject.AddComponent<AffinityNode>();
+                marker.id = J.Str(e, "id");
+                marker.kind = kind;
+                var sources = J.Arr(e, "sources");
+                marker.source = sources != null ? string.Join("\n", sources.Select(s => s as string)) : null;
+            }
+        }
+
+        private static RectTransform CreateRect(string name, RectTransform parent, Rect r, Vector2 parentOrigin)
+        {
+            var go = new GameObject(name, typeof(RectTransform)) { layer = UILayer };
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            rt.anchorMin = rt.anchorMax = new Vector2(0, 1);
+            rt.pivot = new Vector2(0, 1);
+            rt.anchoredPosition = new Vector2(r.x - parentOrigin.x, -(r.y - parentOrigin.y));
+            rt.sizeDelta = new Vector2(r.width, r.height);
+            return rt;
+        }
+
+        private static Rect ReadRect(object e)
+        {
+            var r = J.Obj(e, "rect");
+            return r == null ? new Rect() : new Rect(J.Num(r, "x"), J.Num(r, "y"), J.Num(r, "w"), J.Num(r, "h"));
+        }
+
+        private RectTransform CreateGroup(object e, RectTransform parent, Vector2 parentOrigin)
+        {
+            var r = ReadRect(e);
+            var rt = CreateRect(J.Str(e, "name", "Group"), parent, r, parentOrigin);
+            float opacity = J.Num(e, "opacity", 1f);
+            if (opacity < 0.999f) rt.gameObject.AddComponent<CanvasGroup>().alpha = opacity;
+            BuildChildren(J.Arr(e, "children"), rt, r.position);
+            return rt;
+        }
+
+        // ------------------------------------------------------------------ baked images
+
+        private RectTransform CreateImage(object e, RectTransform parent, Vector2 parentOrigin, string kind, bool trim)
+        {
+            string file = J.Str(e, "image");
+            string path = Path.Combine(_assetsDir, file ?? "");
+            if (string.IsNullOrEmpty(file) || !File.Exists(path))
+            {
+                _ctx.LogImportWarning($"Missing image '{path}'");
+                return null;
+            }
+
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            tex.LoadImage(File.ReadAllBytes(path), false);
+            var rect = ReadRect(e);
+            float scale = J.Num(e, "scale", _bakeScale);
+
+            if (trim && TryTrim(tex, out var cropped, out RectInt crop))
+            {
+                DestroyImmediate(tex);
+                tex = cropped;
+                // crop is in texture pixels at bake scale; layout is in document pixels with Y down
+                rect = new Rect(rect.x + crop.x / scale, rect.y + crop.yMaxFromTop / scale, crop.width / scale, crop.height / scale);
+            }
+
+            string id = J.Str(e, "id") ?? file;
+            tex.name = Path.GetFileNameWithoutExtension(file);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            var sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f * scale, 0, SpriteMeshType.FullRect);
+            sprite.name = tex.name;
+            _ctx.AddObjectToAsset(Unique($"{kind}-tex-{id}"), tex);
+            _ctx.AddObjectToAsset(Unique($"{kind}-sprite-{id}"), sprite);
+
+            var rt = CreateRect(J.Str(e, "name", tex.name), parent, rect, parentOrigin);
+            var image = rt.gameObject.AddComponent<Image>();
+            image.sprite = sprite;
+            image.raycastTarget = false;
+            image.color = new Color(1, 1, 1, J.Num(e, "opacity", 1f));
+            var material = BlendMaterial(J.Str(e, "blend", "Normal"));
+            if (material != null) image.material = material;
+            return rt;
+        }
+
+        private struct RectInt
+        {
+            public int x, y, width, height, yMaxFromTop;
+        }
+
+        private static bool TryTrim(Texture2D tex, out Texture2D cropped, out RectInt crop)
+        {
+            cropped = null;
+            crop = default;
+            var px = tex.GetPixels32();
+            int w = tex.width, h = tex.height;
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    if (px[row + x].a == 0) continue;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+            if (maxX < 0) return false; // fully transparent: keep as is
+            int cw = maxX - minX + 1, ch = maxY - minY + 1;
+            if (cw == w && ch == h) return false;
+
+            var outPx = new Color32[cw * ch];
+            for (int y = 0; y < ch; y++) Array.Copy(px, (minY + y) * w + minX, outPx, y * cw, cw);
+            cropped = new Texture2D(cw, ch, TextureFormat.RGBA32, false);
+            cropped.SetPixels32(outPx);
+            cropped.Apply(false, false);
+            // texture rows go bottom-up; distance from the top edge is h - 1 - maxY
+            crop = new RectInt { x = minX, y = minY, width = cw, height = ch, yMaxFromTop = h - 1 - maxY };
+            return true;
+        }
+
+        // Every image gets an Affinity UI Exporter/Blend material (Normal included): the shader matches UI/Default and can
+        // also draw into the gamma UI buffer of AffinityGammaUIFeature (Linear URP projects).
+        private Material BlendMaterial(string blend)
+        {
+            if (string.IsNullOrEmpty(blend)) blend = "Normal";
+            if (_materials.TryGetValue(blend, out var cached)) return cached;
+            if (_blendShader == null)
+            {
+                _ctx.LogImportWarning($"Blend shader not found at {BlendShaderPath}; blend {blend} drawn as Normal");
+                return null;
+            }
+            const UnityEngine.Rendering.BlendMode One = UnityEngine.Rendering.BlendMode.One, Zero = UnityEngine.Rendering.BlendMode.Zero;
+            var src = One;
+            var dst = UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha;
+            // light-type blends keep the destination alpha: over an empty part of the gamma UI buffer they add light
+            // instead of covering the scene behind the UI
+            UnityEngine.Rendering.BlendMode srcA = Zero, dstA = One;
+            switch (blend)
+            {
+                case "Normal": srcA = One; dstA = UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha; break;
+                case "Add": dst = One; break;
+                case "Screen": dst = UnityEngine.Rendering.BlendMode.OneMinusSrcColor; break;
+                case "Multiply": src = UnityEngine.Rendering.BlendMode.DstColor; break;
+                default:
+                    _ctx.LogImportWarning($"Blend {blend} is not supported; drawn as Normal");
+                    return BlendMaterial("Normal");
+            }
+            var m = new Material(_blendShader) { name = "Affinity Blend " + blend };
+            m.SetFloat("_SrcBlend", (float)src);
+            m.SetFloat("_DstBlend", (float)dst);
+            m.SetFloat("_SrcBlendA", (float)srcA);
+            m.SetFloat("_DstBlendA", (float)dstA);
+            _ctx.AddObjectToAsset(Unique("blend-" + blend), m);
+            _materials[blend] = m;
+            return m;
+        }
+
+        // ------------------------------------------------------------------ text
+
+        private RectTransform CreateText(object e, RectTransform parent, Vector2 parentOrigin)
+        {
+            var runs = J.Arr(e, "runs") ?? new List<object>();
+            var first = runs.FirstOrDefault();
+            var fontInfo = J.Obj(first, "font");
+            string ps = J.Str(fontInfo, "ps"), family = J.Str(fontInfo, "family");
+            var font = ResolveFont(ps, family);
+
+            var rect = ReadRect(e);
+            bool isFrame = J.Str(e, "textKind") == "frame";
+            var rt = CreateRect(J.Str(e, "name", "Text"), parent, rect, parentOrigin);
+            var tmp = rt.gameObject.AddComponent<TextMeshProUGUI>();
+            if (font != null) tmp.font = font;
+
+            float baseSize = J.Num(first, "size", 36f);
+            float tracking = J.Num(first, "tracking", 0f);
+            tmp.fontSize = baseSize;
+            tmp.richText = true;
+            tmp.raycastTarget = false;
+            tmp.textWrappingMode = isFrame ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
+            tmp.overflowMode = TextOverflowModes.Overflow;
+            tmp.characterSpacing = tracking * 100f; // Affinity tracking is in em, TMP in em/100
+            tmp.alignment = Alignment(J.Str(e, "align", "Left"), isFrame);
+            tmp.color = Color.white;
+            tmp.alpha = J.Num(e, "opacity", 1f);
+
+            var leading = J.Obj(e, "leading");
+            float rel = J.Num(leading, "relative", 1f);
+            if (leading != null && Mathf.Abs(rel - 1f) > 0.001f) tmp.lineSpacing = (rel - 1f) * 100f;
+
+            // Affinity space before/after a paragraph is in px; TMP paragraphSpacing is in em/100 between paragraphs
+            var spacing = J.Obj(e, "paragraphSpacing");
+            float paragraphGap = J.Num(spacing, "before", 0f) + J.Num(spacing, "after", 0f);
+            if (baseSize > 0f && paragraphGap > 0.01f) tmp.paragraphSpacing = paragraphGap / baseSize * 100f;
+
+            // Frame text: TMP puts the first baseline one ascent below the top of the box, Affinity one cap height below
+            // (measured on a test document; the SDK does not expose the frame's "first baseline" setting).
+            if (isFrame && tmp.font != null && tmp.font.faceInfo.pointSize > 0)
+            {
+                var face = tmp.font.faceInfo;
+                float k = baseSize / face.pointSize;
+                float lift = (face.ascentLine - face.capLine) * k;
+                if (face.capLine > 0f && lift > 0f) tmp.margin = new Vector4(0f, -lift, 0f, 0f);
+            }
+
+            tmp.text = BuildRichText(runs, baseSize, tracking);
+
+            var effects = J.Arr(e, "effects");
+            Material textMaterial = null;
+            if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, baseSize, effects);
+            if (textMaterial == null && tmp.font != null) textMaterial = PlainTextMaterial(tmp.font);
+            if (textMaterial != null) tmp.fontSharedMaterial = textMaterial;
+            return rt;
+        }
+
+        private static string BuildRichText(List<object> runs, float baseSize, float baseTracking)
+        {
+            var sb = new StringBuilder();
+            foreach (var run in runs)
+            {
+                string text = (J.Str(run, "text", "") ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace((char)0x2029, '\n').Replace((char)0x2028, '\n');
+                if (text.Length == 0) continue;
+                string colour = J.Str(run, "colour");
+                float size = J.Num(run, "size", baseSize);
+                float tracking = J.Num(run, "tracking", baseTracking);
+                bool sizeTag = Mathf.Abs(size - baseSize) > 0.05f;
+                bool spaceTag = Mathf.Abs(tracking - baseTracking) > 0.001f;
+                if (colour != null) sb.Append("<color=").Append(colour).Append('>');
+                if (sizeTag) sb.Append("<size=").Append(size.ToString("0.##", CultureInfo.InvariantCulture)).Append('>');
+                if (spaceTag) sb.Append("<cspace=").Append((tracking - baseTracking).ToString("0.###", CultureInfo.InvariantCulture)).Append("em>");
+                sb.Append("<noparse>").Append(text.Replace("</noparse>", "</ noparse>")).Append("</noparse>");
+                if (spaceTag) sb.Append("</cspace>");
+                if (sizeTag) sb.Append("</size>");
+                if (colour != null) sb.Append("</color>");
+            }
+            return sb.ToString();
+        }
+
+        private static TextAlignmentOptions Alignment(string align, bool frame)
+        {
+            switch (align)
+            {
+                case "Centre": case "JustifyCentre": return frame ? TextAlignmentOptions.Top : TextAlignmentOptions.Midline;
+                case "Right": case "JustifyRight": return frame ? TextAlignmentOptions.TopRight : TextAlignmentOptions.MidlineRight;
+                case "JustifyAll": case "JustifyLeft": return frame ? TextAlignmentOptions.TopJustified : TextAlignmentOptions.MidlineJustified;
+                default: return frame ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.MidlineLeft;
+            }
+        }
+
+        /// <summary>TMP SDF effects are expressed in atlas units. One screen pixel at fontSize corresponds to
+        /// samplingPointSize / fontSize atlas texels, and the SDF range is GradientScale texels.</summary>
+        private Material EffectMaterial(TMP_FontAsset font, float fontSize, List<object> effects)
+        {
+            var key = new StringBuilder(font.name).Append('|').Append(fontSize.ToString("0.#", CultureInfo.InvariantCulture));
+            foreach (var fx in effects) key.Append('|').Append(J.Str(fx, "type")).Append(J.Num(fx, "radius")).Append(J.Num(fx, "offset")).Append(J.Str(fx, "colour")).Append(J.Num(fx, "opacity"));
+            if (_materials.TryGetValue(key.ToString(), out var cached)) return cached;
+
+            var source = font.material;
+            if (source == null) return null;
+            var m = new Material(source) { name = font.name + " Affinity FX" };
+            if (_textShader != null) m.shader = _textShader;
+            float sampling = Mathf.Max(1f, font.faceInfo.pointSize);
+            float gradientScale = m.HasProperty(ShaderUtilities.ID_GradientScale) ? m.GetFloat(ShaderUtilities.ID_GradientScale) : font.atlasPadding + 1;
+            float pxToUnits = sampling / (gradientScale * Mathf.Max(1f, fontSize));
+            bool used = false;
+            bool underlayUsed = false;
+
+            foreach (var fx in effects)
+            {
+                string type = J.Str(fx, "type");
+                Color colour = ParseColour(J.Str(fx, "colour"), Color.black);
+                colour.a *= J.Num(fx, "opacity", 1f);
+                float radius = J.Num(fx, "radius");
+                switch (type)
+                {
+                    case "OuterShadow" when !underlayUsed:
+                    case "OuterGlow" when !underlayUsed:
+                    {
+                        float angle = J.Num(fx, "angle"), offset = J.Num(fx, "offset");
+                        float dx = Mathf.Cos(angle) * offset, dyDown = Mathf.Sin(angle) * offset;
+                        m.EnableKeyword(ShaderUtilities.Keyword_Underlay);
+                        m.SetColor(ShaderUtilities.ID_UnderlayColor, colour);
+                        m.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, Mathf.Clamp(dx * pxToUnits, -1f, 1f));
+                        m.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, Mathf.Clamp(-dyDown * pxToUnits, -1f, 1f));
+                        m.SetFloat(ShaderUtilities.ID_UnderlaySoftness, Mathf.Clamp01(radius * pxToUnits));
+                        m.SetFloat(ShaderUtilities.ID_UnderlayDilate, type == "OuterGlow" ? Mathf.Clamp01(radius * pxToUnits * 0.5f) : 0f);
+                        underlayUsed = used = true;
+                        break;
+                    }
+                    case "Outline":
+                    {
+                        float width = Mathf.Clamp01(radius * pxToUnits);
+                        m.SetColor(ShaderUtilities.ID_OutlineColor, colour);
+                        m.SetFloat(ShaderUtilities.ID_OutlineWidth, width);
+                        if (J.Str(fx, "alignment") == "Outside") m.SetFloat(ShaderUtilities.ID_FaceDilate, Mathf.Clamp01(width));
+                        m.EnableKeyword(ShaderUtilities.Keyword_Outline);
+                        used = true;
+                        break;
+                    }
+                }
+            }
+            if (!used)
+            {
+                DestroyImmediate(m);
+                return null;
+            }
+            _ctx.AddObjectToAsset(Unique("fx-" + _materials.Count), m);
+            _materials[key.ToString()] = m;
+            return m;
+        }
+
+        /// <summary>The font's material on the Affinity UI Exporter/TMP SDF shader (same look; can draw into the gamma UI buffer).</summary>
+        private Material PlainTextMaterial(TMP_FontAsset font)
+        {
+            if (_textShader == null || font.material == null) return null;
+            string key = "text|" + font.name;
+            if (_materials.TryGetValue(key, out var cached)) return cached;
+            var m = new Material(font.material) { name = font.name + " Affinity" };
+            m.shader = _textShader;
+            _ctx.AddObjectToAsset(Unique("text-" + font.name), m);
+            _materials[key] = m;
+            return m;
+        }
+
+        private static Color ParseColour(string hex, Color fallback) =>
+            hex != null && ColorUtility.TryParseHtmlString(hex, out var c) ? c : fallback;
+
+        private TMP_FontAsset ResolveFont(string ps, string family)
+        {
+            string key = ps ?? family ?? "";
+            if (_fontCache.TryGetValue(key, out var cached)) return cached;
+
+            TMP_FontAsset found = null;
+            foreach (var map in _fontMaps)
+            {
+                var entry = map.entries.FirstOrDefault(x => x.font != null && string.Equals(x.postScriptName, ps, StringComparison.OrdinalIgnoreCase));
+                if (entry != null) { found = entry.font; break; }
+            }
+
+            if (found == null)
+            {
+                // by asset name: PostScript name first, so "PTSans-Narrow SDF" does not win over "PTSans-NarrowBold SDF"
+                string want = Normalize(ps), wantFamily = Normalize(family);
+                var paths = AssetDatabase.FindAssets("t:TMP_FontAsset").Select(AssetDatabase.GUIDToAssetPath).ToList();
+                string path = paths.FirstOrDefault(p => want.Length > 0 && Normalize(Path.GetFileNameWithoutExtension(p)).Contains(want))
+                              ?? paths.FirstOrDefault(p => wantFamily.Length > 0 && Normalize(Path.GetFileNameWithoutExtension(p)).StartsWith(wantFamily));
+                if (path != null)
+                {
+                    found = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(path);
+                    if (found != null && want.Length > 0 && !Normalize(found.name).Contains(want))
+                        _ctx.LogImportWarning($"Font '{ps}' has no exact TextMeshPro font asset; using '{found.name}' from the same family.");
+                }
+            }
+
+            if (found == null)
+            {
+                found = fallbackFont ?? _fontMaps.Select(m => m.fallback).FirstOrDefault(f => f != null) ?? TmpDefaultFont() ?? AnyFontAsset();
+                _ctx.LogImportWarning($"Font '{ps}' ({family}) has no TextMeshPro font asset; using '{(found != null ? found.name : "none")}'. Add it to an Affinity Font Map.");
+            }
+
+            if (found != null)
+            {
+                string p = AssetDatabase.GetAssetPath(found);
+                if (!string.IsNullOrEmpty(p)) _ctx.DependsOnSourceAsset(p);
+            }
+            _fontCache[key] = found;
+            return found;
+        }
+
+        private static TMP_FontAsset TmpDefaultFont()
+        {
+            // TMP_Settings.defaultFontAsset throws when "TMP Essential Resources" are not imported yet
+            try { return TMP_Settings.instance != null ? TMP_Settings.defaultFontAsset : null; }
+            catch (Exception) { return null; }
+        }
+
+        private static TMP_FontAsset AnyFontAsset() =>
+            AssetDatabase.FindAssets("t:TMP_FontAsset").Select(AssetDatabase.GUIDToAssetPath)
+                .Select(AssetDatabase.LoadAssetAtPath<TMP_FontAsset>).FirstOrDefault(f => f != null);
+
+        private static string Normalize(string s) =>
+            s == null ? "" : new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+
+        private string Unique(string identifier)
+        {
+            string id = identifier;
+            int n = 1;
+            while (!_usedIdentifiers.Add(id)) id = identifier + "#" + (++n);
+            return id;
+        }
+    }
+}

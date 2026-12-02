@@ -1,0 +1,176 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using TMPro;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.UI;
+
+// Batchmode harness: imports an Affinity bundle and renders the generated prefab to PNG.
+// Unity.exe -batchmode -projectPath <p> -executeMethod AffuiTestHarness.Run -affuiBundle <folder> -affuiOut <dir> [-affuiFonts Assets/Fonts] [-affuiLinear] [-affuiUrp off|gamma [-affuiStack]] -logFile <log>
+// Without -affuiUrp the built-in pipeline is used; "off" = URP without the gamma UI feature, "gamma" = with it.
+// -affuiStack: base camera with post-processing + overlay UI camera (URP only). In batchmode Unity does not hand
+//   canvases to an overlay camera, so the prefab itself stays invisible there; add -affuiProbeQuad to draw a 50% red
+//   quad with the Affinity UI shader through the overlay camera (gamma blend ~ 0.5*red + 0.5*background in sRGB).
+// -affuiCameraRender: render the stack with Camera.Render() instead of a StandardRequest.
+public static class AffuiTestHarness
+{
+    // Imports "TMP Essential Resources" (async in batchmode) and exits when they are in place.
+    public static void Setup()
+    {
+        const string marker = "Assets/TextMesh Pro/Resources";
+        if (Directory.Exists(marker)) { EditorApplication.Exit(0); return; }
+        AssetDatabase.ImportPackage(Path.GetFullPath("Packages/com.unity.ugui/Package Resources/TMP Essential Resources.unitypackage"), false);
+        int frames = 0;
+        EditorApplication.update += () =>
+        {
+            frames++;
+            if (Directory.Exists(marker) || frames > 5000)
+            {
+                AssetDatabase.Refresh();
+                Debug.Log("[harness] TMP essentials: " + Directory.Exists(marker));
+                EditorApplication.Exit(Directory.Exists(marker) ? 0 : 1);
+            }
+        };
+    }
+
+    public static void Run()
+    {
+        int code = 0;
+        try
+        {
+            string bundle = Arg("-affuiBundle");
+            string outDir = Arg("-affuiOut");
+            Directory.CreateDirectory(outDir);
+            var wantSpace = Environment.GetCommandLineArgs().Contains("-affuiLinear") ? ColorSpace.Linear : ColorSpace.Gamma;
+            if (PlayerSettings.colorSpace != wantSpace)
+            {
+                PlayerSettings.colorSpace = wantSpace;
+                AssetDatabase.Refresh();
+            }
+            Debug.Log("[harness] color space " + PlayerSettings.colorSpace);
+
+            string urp = OptArg("-affuiUrp");
+            if (urp != null) AffuiUrpHarness.Configure(urp == "gamma");
+            else AffuiUrpHarness.Disable();
+
+            string fonts = OptArg("-affuiFonts");
+            if (fonts != null) Debug.Log("[harness] fonts registered: " + AffinityUIExporter.Editor.AffuiFontTools.CreateFontAssetsIn(fonts));
+
+            string affui = AffinityUIExporter.Editor.AffuiMenu.CopyBundle(bundle, "Assets/AffinityUI");
+            Debug.Log("[harness] imported " + affui);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(affui);
+            if (prefab == null) throw new Exception("Import produced no prefab");
+
+            File.WriteAllText(Path.Combine(outDir, "hierarchy.txt"), Dump(prefab.transform, 0), Encoding.UTF8);
+            Render(prefab, Path.Combine(outDir, "unity_with_mock.png"), true);
+            Render(prefab, Path.Combine(outDir, "unity_ui_only.png"), false);
+        }
+        catch (Exception e)
+        {
+            Debug.LogException(e);
+            code = 1;
+        }
+        EditorApplication.Exit(code);
+    }
+
+    private static string OptArg(string name)
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    private static string Arg(string name)
+    {
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, name);
+        if (i < 0 || i + 1 >= args.Length) throw new ArgumentException("Missing " + name);
+        return args[i + 1];
+    }
+
+    private static string Dump(Transform t, int depth)
+    {
+        var sb = new StringBuilder();
+        var rt = t as RectTransform;
+        sb.Append(new string(' ', depth * 2)).Append(t.name);
+        if (rt != null) sb.Append($"  pos={rt.anchoredPosition} size={rt.sizeDelta}");
+        foreach (var c in t.GetComponents<Component>())
+            if (!(c is Transform)) sb.Append(' ').Append(c.GetType().Name);
+        var tmp = t.GetComponent<TMP_Text>();
+        if (tmp != null) sb.Append($" font={(tmp.font ? tmp.font.name : "null")} size={tmp.fontSize} align={tmp.alignment} mat={(tmp.fontSharedMaterial ? tmp.fontSharedMaterial.name : "null")}");
+        sb.AppendLine();
+        foreach (Transform c in t) sb.Append(Dump(c, depth + 1));
+        return sb.ToString();
+    }
+
+    private static void Render(GameObject prefab, string outPng, bool showMock)
+    {
+        var size = ((RectTransform)prefab.transform).sizeDelta;
+        int w = Mathf.RoundToInt(size.x), h = Mathf.RoundToInt(size.y);
+
+        var camGo = new GameObject("RenderCamera");
+        var cam = camGo.AddComponent<Camera>();
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0, 0, 0, 0);
+        cam.orthographic = true;
+        var rtex = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
+        cam.targetTexture = rtex;
+
+        var canvasGo = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler)) { layer = 5 };
+        var canvas = canvasGo.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        var created = new System.Collections.Generic.List<UnityEngine.Object>();
+        bool stack = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null && Environment.GetCommandLineArgs().Contains("-affuiStack");
+        canvas.worldCamera = stack ? AffuiUrpHarness.SetUpStack(cam, created) : cam;
+        canvas.planeDistance = 10;
+        if (stack)
+        {
+            // In batchmode (no player loop) Unity does not hand a Screen Space - Camera canvas to an overlay camera of a
+            // stack, while the overlay camera itself renders fine. A World Space canvas filling the UI camera's view goes
+            // through the same path of the gamma UI feature: UI-layer renderers drawn by the overlay camera.
+            var uiCam = canvas.worldCamera;
+            canvas.renderMode = RenderMode.WorldSpace;
+            var crt = (RectTransform)canvasGo.transform;
+            crt.sizeDelta = new Vector2(w, h);
+            crt.position = uiCam.transform.position + uiCam.transform.forward * 10f;
+            crt.rotation = uiCam.transform.rotation;
+            crt.localScale = Vector3.one * (2f * uiCam.orthographicSize / h);
+        }
+        var scaler = canvasGo.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(w, h);
+        scaler.matchWidthOrHeight = 0.5f;
+
+        var inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+        inst.transform.SetParent(canvasGo.transform, false);
+        var mock = inst.transform.Find("_Mockup (editor only)");
+        if (mock != null) mock.gameObject.SetActive(showMock);
+
+        Canvas.ForceUpdateCanvases();
+        foreach (var t in inst.GetComponentsInChildren<TMP_Text>(true)) t.ForceMeshUpdate(true, true);
+        Canvas.ForceUpdateCanvases();
+        if (stack)
+        {
+            var crt = (RectTransform)canvasGo.transform;
+            Debug.Log($"[harness] canvas camera={(canvas.worldCamera ? canvas.worldCamera.name : "null")} pos={crt.position} scale={crt.lossyScale.x:F6} size={crt.sizeDelta} pixelRect={canvas.pixelRect} cameraPixelRect={canvas.worldCamera?.pixelRect} renderers={inst.GetComponentsInChildren<CanvasRenderer>(true).Length} enabled={canvas.isActiveAndEnabled}");
+        }
+        if (stack) AffuiUrpHarness.RenderStack(cam, rtex);
+        else if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline != null) AffuiUrpHarness.Render(cam, rtex);
+        else cam.Render();
+
+        RenderTexture.active = rtex;
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+        tex.Apply();
+        RenderTexture.active = null;
+        File.WriteAllBytes(outPng, tex.EncodeToPNG());
+        Debug.Log("[harness] rendered " + outPng);
+
+        UnityEngine.Object.DestroyImmediate(canvasGo);
+        UnityEngine.Object.DestroyImmediate(camGo);
+        foreach (var o in created) UnityEngine.Object.DestroyImmediate(o);
+        rtex.Release();
+    }
+}

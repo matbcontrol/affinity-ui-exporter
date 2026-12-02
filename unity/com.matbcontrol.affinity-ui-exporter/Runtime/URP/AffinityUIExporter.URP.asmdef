@@ -1,0 +1,20 @@
+{
+  "name": "AffinityUIExporter.URP",
+  "rootNamespace": "AffinityUIExporter.URP",
+  "references": [
+    "AffinityUIExporter",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime"
+  ],
+  "defineConstraints": [
+    "EXPRT_URP"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.render-pipelines.universal",
+      "expression": "17.0.0",
+      "define": "EXPRT_URP"
+    }
+  ],
+  "autoReferenced": true
+}

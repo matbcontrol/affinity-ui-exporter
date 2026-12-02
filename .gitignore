@@ -1,0 +1,19 @@
+# Project-specific material that must never be published:
+# notes about the game the tool was first built for, its renders, the downloaded Affinity SDK docs.
+/private/
+/out/
+/fonts/
+*.af
+*.afdesign
+
+# Unity projects (test projects, caches)
+**/Library/
+**/Temp/
+**/Logs/
+**/UserSettings/
+**/obj/
+
+# OS / tools
+.DS_Store
+Thumbs.db
+node_modules/

@@ -1,0 +1,7 @@
+{
+  "name": "AffinityUIExporter.Editor",
+  "rootNamespace": "AffinityUIExporter.Editor",
+  "references": ["Unity.TextMeshPro", "UnityEngine.UI", "AffinityUIExporter"],
+  "includePlatforms": ["Editor"],
+  "autoReferenced": true
+}

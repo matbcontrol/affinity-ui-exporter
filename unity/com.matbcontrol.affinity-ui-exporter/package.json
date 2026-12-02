@@ -1,0 +1,23 @@
+{
+  "name": "com.matbcontrol.affinity-ui-exporter",
+  "displayName": "Unity UI Exporter for Affinity",
+  "version": "0.1.0",
+  "unity": "6000.0",
+  "description": "Imports UI screens exported from Affinity by Canva (layout JSON + sprites baked by Affinity) as uGUI prefabs with live TextMeshPro text. Includes a URP renderer feature that blends UI in gamma space like Affinity in Linear projects.",
+  "keywords": [
+    "affinity",
+    "ui",
+    "ugui",
+    "importer",
+    "textmeshpro",
+    "urp"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "matbcontrol",
+    "url": "https://github.com/matbcontrol"
+  },
+  "dependencies": {
+    "com.unity.ugui": "2.0.0"
+  }
+}
