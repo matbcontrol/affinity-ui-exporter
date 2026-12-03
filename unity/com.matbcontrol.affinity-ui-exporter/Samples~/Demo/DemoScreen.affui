@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 1.0.0",
- "exportedAt": "2026-12-03T08:45:21.265Z",
+ "exportedAt": "2026-12-03T18:05:04.093Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -28,6 +28,17 @@
    },
    "image": "_mock_01_Reference.png",
    "scale": 1
+  },
+  {
+   "name": "XP",
+   "rect": {
+    "x": 520,
+    "y": 690,
+    "w": 572,
+    "h": 24
+   },
+   "image": "_mock_02_XP.png",
+   "scale": 1
   }
  ],
  "fonts": [
@@ -49,7 +60,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "u81529069ddc6",
+   "id": "ue172c2ac0194",
    "name": "Background",
    "rect": {
     "x": 0,
@@ -72,7 +83,7 @@
   },
   {
    "kind": "bake",
-   "id": "uf27296f50ec1",
+   "id": "u6ab02c91fae1",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -98,7 +109,7 @@
   },
   {
    "kind": "bake",
-   "id": "uc9abcc6a9a39",
+   "id": "u59e243930c57",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -120,7 +131,7 @@
   },
   {
    "kind": "text",
-   "id": "u6615ca6bd7d5",
+   "id": "u66043467d505",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -176,7 +187,7 @@
   },
   {
    "kind": "bake",
-   "id": "u27ef912c1644",
+   "id": "u9596be4d27b9",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -198,7 +209,7 @@
   },
   {
    "kind": "text",
-   "id": "u5761f0cd657d",
+   "id": "u488875f5ab08",
    "name": "Subtitle",
    "rect": {
     "x": 768.662109375,
@@ -275,7 +286,7 @@
   },
   {
    "kind": "text",
-   "id": "u248f822dae89",
+   "id": "ueb33281186a2",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -343,14 +354,69 @@
    }
   },
   {
+   "kind": "bake",
+   "id": "udd0c2b61f774",
+   "name": "XP track",
+   "rect": {
+    "x": 520,
+    "y": 690,
+    "w": 880,
+    "h": 24
+   },
+   "image": "005_XP_track.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/XP track"
+   ],
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "u8f22894a856f",
+   "name": "XP bar",
+   "rect": {
+    "x": 520,
+    "y": 690,
+    "w": 880,
+    "h": 24
+   },
+   "image": "006_XP_bar.png",
+   "blend": "Normal",
+   "opacity": 1,
+   "sources": [
+    "/XP bar [fill:left,65%]"
+   ],
+   "slice": false,
+   "fill": {
+    "from": "left",
+    "value": 0.65,
+    "box": {
+     "x": 520,
+     "y": 690,
+     "w": 880,
+     "h": 24
+    }
+   },
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
+  },
+  {
    "kind": "group",
-   "id": "uee6d00c8b6b2",
+   "id": "u864d971823b8",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u49485a23aae8",
+     "id": "u678477840a48",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -358,17 +424,46 @@
       "w": 380,
       "h": 116
      },
-     "image": "005_Button_background.png",
+     "image": "007_Button_background.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
-      "/Button/Button background"
+      "/Button [button]/Button background"
      ],
-     "scale": 1
+     "scale": 1,
+     "states": {
+      "hover": {
+       "image": "008_Light_hover.png",
+       "rect": {
+        "x": 770,
+        "y": 784,
+        "w": 380,
+        "h": 116
+       }
+      },
+      "pressed": {
+       "image": "009_Button_down_pressed.png",
+       "rect": {
+        "x": 780,
+        "y": 794,
+        "w": 360,
+        "h": 96
+       }
+      },
+      "disabled": {
+       "image": "010_Button_off_disabled.png",
+       "rect": {
+        "x": 780,
+        "y": 790,
+        "w": 360,
+        "h": 96
+       }
+      }
+     }
     },
     {
      "kind": "text",
-     "id": "ue89272162bbe",
+     "id": "u95cf99f0a24e",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -417,6 +512,15 @@
      ]
     }
    ],
+   "button": {
+    "target": "u678477840a48",
+    "hit": {
+     "x": 780,
+     "y": 790,
+     "w": 360,
+     "h": 96
+    }
+   },
    "rect": {
     "x": 780,
     "y": 790,
@@ -430,7 +534,7 @@
   },
   {
    "kind": "bake",
-   "id": "uaab310d332b9-glow",
+   "id": "u25829024176e-glow",
    "name": "Badge glow",
    "rect": {
     "x": 1316,
@@ -438,13 +542,13 @@
     "w": 218,
     "h": 218
    },
-   "image": "007_Badge_glow.png",
+   "image": "012_Badge_glow.png",
    "blend": "Screen",
    "opacity": 1,
    "sources": [
     "/Badge"
    ],
-   "without": "006_Badge_without_effects.png",
+   "without": "011_Badge_without_effects.png",
    "scale": 1,
    "anchor": {
     "x": "center",
@@ -453,7 +557,7 @@
   },
   {
    "kind": "bake",
-   "id": "uaab310d332b9",
+   "id": "u25829024176e",
    "name": "Badge",
    "rect": {
     "x": 1340,
@@ -461,7 +565,7 @@
     "w": 170,
     "h": 170
    },
-   "image": "008_Badge.png",
+   "image": "013_Badge.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -475,7 +579,7 @@
   },
   {
    "kind": "bake",
-   "id": "u8ae78025d891",
+   "id": "u23998422b421",
    "name": "Footer + Corner right",
    "rect": {
     "x": 1645.195,
@@ -483,7 +587,7 @@
     "w": 314.805,
     "h": 150
    },
-   "image": "009_Footer_Corner_right.png",
+   "image": "014_Footer_Corner_right.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -498,7 +602,7 @@
   },
   {
    "kind": "bake",
-   "id": "u0f9ca2bb8c96",
+   "id": "ud959889dbc5c",
    "name": "Corner left",
    "rect": {
     "x": -40,
@@ -506,7 +610,7 @@
     "w": 150,
     "h": 150
    },
-   "image": "010_Corner_left.png",
+   "image": "015_Corner_left.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -520,7 +624,7 @@
   },
   {
    "kind": "bake",
-   "id": "u8d121c1cd804",
+   "id": "u46066c46ff49",
    "name": "Bottom bar",
    "rect": {
     "x": 154,
@@ -528,7 +632,7 @@
     "w": 1612,
     "h": 48
    },
-   "image": "011_Bottom_bar.png",
+   "image": "016_Bottom_bar.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -542,13 +646,13 @@
   },
   {
    "kind": "group",
-   "id": "u011d58a8440a",
+   "id": "u5c7f61caf66a",
    "name": "Slots",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "ue74b3d4404e1",
+     "id": "u2c86810d20e1",
      "name": "Slot 1",
      "rect": {
       "x": 170,
@@ -556,7 +660,7 @@
       "w": 72,
       "h": 72
      },
-     "image": "012_Slot_1.png",
+     "image": "017_Slot_1.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -566,7 +670,7 @@
     },
     {
      "kind": "bake",
-     "id": "u9535f6ed2a2c",
+     "id": "ud56345b297fc",
      "name": "Slot 2",
      "rect": {
       "x": 254,
@@ -574,7 +678,7 @@
       "w": 72,
       "h": 72
      },
-     "image": "013_Slot_2.png",
+     "image": "018_Slot_2.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -584,7 +688,7 @@
     },
     {
      "kind": "bake",
-     "id": "ucc4a72e6d418",
+     "id": "u70839664617c",
      "name": "Slot 3",
      "rect": {
       "x": 338,
@@ -592,7 +696,7 @@
       "w": 72,
       "h": 72
      },
-     "image": "014_Slot_3.png",
+     "image": "019_Slot_3.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -614,19 +718,19 @@
   },
   {
    "kind": "group",
-   "id": "u1d378c0a9003",
+   "id": "u4cbf22babb56",
    "name": "HUD",
    "opacity": 1,
    "children": [
     {
      "kind": "group",
-     "id": "u990c2c28961e",
+     "id": "u327d898b3363",
      "name": "Coins",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "u63f2d4d9a949",
+       "id": "u2693b24f2aee",
        "name": "Coins background + Coin",
        "rect": {
         "x": 40,
@@ -634,7 +738,7 @@
         "w": 240,
         "h": 64
        },
-       "image": "015_Coins_background_Coin.png",
+       "image": "020_Coins_background_Coin.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -645,7 +749,7 @@
       },
       {
        "kind": "text",
-       "id": "u08669385f6c1",
+       "id": "uebd165cfa32b",
        "name": "Coins amount",
        "rect": {
         "x": 114.7724609375,
@@ -729,22 +833,113 @@
      }
     },
     {
-     "kind": "bake",
-     "id": "u538cab5a4623",
+     "kind": "group",
+     "id": "u309de8f0a55f",
+     "name": "Timer",
+     "opacity": 1,
+     "children": [
+      {
+       "kind": "bake",
+       "id": "u80b59045a9b6",
+       "name": "Timer track",
+       "rect": {
+        "x": 1732,
+        "y": 36,
+        "w": 64,
+        "h": 64
+       },
+       "image": "021_Timer_track.png",
+       "blend": "Normal",
+       "opacity": 1,
+       "sources": [
+        "/HUD/Timer/Timer track"
+       ],
+       "scale": 1
+      },
+      {
+       "kind": "bake",
+       "id": "ud876c5e20b80",
+       "name": "Timer pie",
+       "rect": {
+        "x": 1736,
+        "y": 43,
+        "w": 56,
+        "h": 56
+       },
+       "image": "022_Timer_pie.png",
+       "blend": "Normal",
+       "opacity": 1,
+       "sources": [
+        "/HUD/Timer/Timer pie [fill:radial]"
+       ],
+       "slice": false,
+       "fill": {
+        "from": "radial",
+        "value": 1,
+        "box": {
+         "x": 1740,
+         "y": 44,
+         "w": 48,
+         "h": 48
+        }
+       },
+       "scale": 1
+      }
+     ],
+     "rect": {
+      "x": 1732,
+      "y": 36,
+      "w": 64,
+      "h": 64
+     },
+     "anchor": {
+      "x": "right",
+      "y": "top"
+     }
+    },
+    {
+     "kind": "group",
+     "id": "u06c00726581e",
      "name": "Menu button",
+     "opacity": 1,
+     "children": [
+      {
+       "kind": "bake",
+       "id": "ub1f9bdde11f0",
+       "name": "Menu background + Menu line + Menu line + Menu line",
+       "rect": {
+        "x": 1816,
+        "y": 36,
+        "w": 64,
+        "h": 64
+       },
+       "image": "023_Menu_background_Menu_line_Menu_line_Menu.png",
+       "blend": "Normal",
+       "opacity": 1,
+       "sources": [
+        "/HUD/Menu button [button]/Menu background",
+        "/HUD/Menu button [button]/Menu line",
+        "/HUD/Menu button [button]/Menu line",
+        "/HUD/Menu button [button]/Menu line"
+       ],
+       "scale": 1
+      }
+     ],
+     "button": {
+      "target": "ub1f9bdde11f0",
+      "hit": {
+       "x": 1816,
+       "y": 36,
+       "w": 64,
+       "h": 64
+      }
+     },
      "rect": {
       "x": 1816,
       "y": 36,
       "w": 64,
       "h": 64
      },
-     "image": "016_Menu_button.png",
-     "blend": "Normal",
-     "opacity": 1,
-     "sources": [
-      "/HUD/Menu button"
-     ],
-     "scale": 1,
      "anchor": {
       "x": "right",
       "y": "top"

@@ -145,6 +145,8 @@ function container(name) {
   return add(ContainerNodeDefinition.create(name));
 }
 
+const hide = (node) => run(DocumentCommand.createSetVisibility(sel(node), false));
+
 function outerShadow(node, { radius, offset, angleDeg, colour, opacity = 1 }) {
   const fx = OuterShadowLayerEffect.create();
   fx.enabled = true;
@@ -240,8 +242,16 @@ if (doc) {
     ], [520, 430, 880, 240], { spaceAfter: 14 });
   });
 
-  step('button (group with live label)', () => {
-    const c = container('Button');
+  step('bar [fill:left]', () => {
+    // the design shows the bar at 65%; the full one is hidden
+    shape('XP track', ShapeRectangle.create(), [520, 690, 880, 24], solid(rgba(12, 14, 30, 220)));
+    shape('XP [mock]', ShapeRectangle.create(), [520, 690, 572, 24], solid(rgba(110, 220, 150)));
+    const full = shape('XP bar [fill:left,65%]', ShapeRectangle.create(), [520, 690, 880, 24], solid(rgba(110, 220, 150)));
+    hide(full);
+  });
+
+  step('button [button] (group with live label and hidden states)', () => {
+    const c = container('Button [button]');
     const bg = shape('Button background', roundedRect(360, 96, 48), [780, 790, 360, 96], solid(rgba(255, 150, 60)), c);
     outerShadow(bg, { radius: 10, offset: 4, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.5 });
     const label = artText('Button label', [{ text: 'PLAY', size: 44, bold: true, colour: rgba(255, 255, 255) }], [960, 854], { align: ParagraphAlignXType.Centre }, c);
@@ -250,6 +260,11 @@ if (doc) {
     fx.radius = 3;
     fx.colour = rgba(120, 50, 10);
     run(DocumentCommand.createSetOutlineLayerEffect(sel(label), fx, 0));
+    // a light above the normal look, and two versions that replace it
+    hide(shape('Light [hover]', roundedRect(340, 40, 20), [790, 796, 340, 40], solid(rgba(255, 255, 255, 110)), c));
+    hide(shape('Button down [pressed]', roundedRect(360, 96, 48), [780, 794, 360, 96], solid(rgba(200, 100, 30)), c));
+    const off = shape('Button off [disabled]', roundedRect(360, 96, 48), [780, 790, 360, 96], solid(rgba(110, 112, 130)), c);
+    hide(off);
   });
 
   step('badge (group with effect, baked whole)', () => {
@@ -290,7 +305,11 @@ if (doc) {
     shape('Coin', ShapeEllipse.create(), [50, 46, 44, 44], solid(rgba(255, 200, 70)), coins);
     const amount = artText('Coins amount', [{ text: '1 250', size: 34, bold: true, colour: rgba(255, 244, 214) }], [112, 80], {}, coins);
     gradientOverlay(amount, rgba(255, 190, 70), rgba(255, 250, 230));
-    const menu = add(ContainerNodeDefinition.create('Menu button'), hud);
+    const timer = add(ContainerNodeDefinition.create('Timer'), hud);
+    shape('Timer track', ShapeEllipse.create(), [W - 188, 36, 64, 64], solid(rgba(20, 24, 46, 220)), timer);
+    const pie = shape('Timer pie [fill:radial]', ShapeEllipse.create(), [W - 180, 44, 48, 48], solid(rgba(110, 190, 255)), timer);
+    outerShadow(pie, { radius: 4, offset: 3, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.6 });
+    const menu = add(ContainerNodeDefinition.create('Menu button [button]'), hud);
     shape('Menu background', roundedRect(64, 64, 20), [W - 104, 36, 64, 64], solid(rgba(20, 24, 46, 220)), menu);
     for (const y of [54, 66, 78]) shape('Menu line', ShapeRectangle.create(), [W - 88, y, 32, 4], solid(rgba(255, 244, 214)), menu);
   });

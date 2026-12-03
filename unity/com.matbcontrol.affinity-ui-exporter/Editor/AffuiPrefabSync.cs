@@ -97,8 +97,12 @@ namespace AffinityUIExporter.Editor
                 dst.layer = src.gameObject.layer;
                 dst.tag = src.gameObject.tag;
                 CopyLayout(src.transform, dst.transform);
+                bool hadButton = dst.TryGetComponent<AffinityNode>(out var node) && node.button;
                 CopyDesignComponents(src.gameObject, dst);
+                if (hadButton && !src.button && dst.TryGetComponent<Button>(out var stale)) Object.DestroyImmediate(stale);
             }
+            foreach (var src in sources)
+                if (src.button && src.TryGetComponent<Button>(out var button)) CopyButton(button, existing[src.id], existing);
 
             // elements removed from the design
             foreach (var pair in existing.ToList())
@@ -117,10 +121,23 @@ namespace AffinityUIExporter.Editor
             }
         }
 
+        // Only what the design knows. Listeners, colours, navigation and "interactable" belong to the programmer.
+        private static void CopyButton(Button design, GameObject target, Dictionary<string, GameObject> elements)
+        {
+            if (!target.TryGetComponent<Selectable>(out var selectable)) selectable = target.AddComponent<Button>();
+            string graphic = design.targetGraphic.GetComponent<AffinityNode>().id;
+            selectable.targetGraphic = elements[graphic].GetComponent<Graphic>();
+            // a colour tint can have been replaced by an animation; sprites of the design come back
+            if (design.transition == Selectable.Transition.SpriteSwap || selectable.transition == Selectable.Transition.SpriteSwap) selectable.transition = design.transition;
+            selectable.spriteState = design.spriteState;
+        }
+
         private static void CopyDesignComponents(GameObject src, GameObject dst)
         {
             // TryGetComponent: in the editor GetComponent returns a "missing component" placeholder instead of null
             // a layer can change kind (text <-> baked image): only one Graphic fits on an object
+            if (!src.TryGetComponent<AffinityFill>(out _) && dst.TryGetComponent<AffinityFill>(out var staleFill))
+                Object.DestroyImmediate(staleFill); // before its Image
             foreach (var type in Graphics)
                 if (!src.TryGetComponent(type, out _) && dst.TryGetComponent(type, out var stale))
                     Object.DestroyImmediate(stale);
@@ -134,7 +151,7 @@ namespace AffinityUIExporter.Editor
             if (!src.TryGetComponent<AffinityTextGradient>(out _) && dst.TryGetComponent<AffinityTextGradient>(out var staleGradient))
                 Object.DestroyImmediate(staleGradient); // before a text that became a sprite loses its TMP component
 
-            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityTextGradient), typeof(AffinityNode) }))
+            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityTextGradient), typeof(AffinityFill), typeof(AffinityNode) }))
             {
                 bool inDesign = src.TryGetComponent(type, out var s);
                 bool present = dst.TryGetComponent(type, out var d);

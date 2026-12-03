@@ -60,6 +60,20 @@ namespace AffinityUIExporter.Editor
             return new PixelImage(w, h, result);
         }
 
+        /// <summary>This image on a transparent canvas of another size. x, y: where its top-left corner lies on the canvas,
+        /// from the canvas' top-left corner; what sticks out is cut off.</summary>
+        public PixelImage OnCanvas(int x, int y, int canvasWidth, int canvasHeight)
+        {
+            if (x == 0 && y == 0 && canvasWidth == width && canvasHeight == height) return this;
+            var result = new Color32[canvasWidth * canvasHeight];
+            int bottom = canvasHeight - y - height; // rows go up
+            int from = Math.Max(0, -x), count = Math.Min(width, canvasWidth - x) - from;
+            for (int row = 0; row < height && count > 0; row++)
+                if (bottom + row >= 0 && bottom + row < canvasHeight)
+                    Array.Copy(px, row * width + from, result, (bottom + row) * canvasWidth + x + from, count);
+            return new PixelImage(canvasWidth, canvasHeight, result);
+        }
+
         // ------------------------------------------------------------------ background
 
         /// <summary>A sprite that had to be baked together with the screen's background (below an Overlay-like layer) lies

@@ -15,6 +15,7 @@ using UnityEngine.UI;
 //   quad with the Affinity UI shader through the overlay camera (gamma blend ~ 0.5*red + 0.5*background in sRGB).
 // -affuiSizes 1440x1080,2340x1080: also render the UI on screens of these sizes (CanvasScaler "Expand") to
 //   <Screen>_ui_only_<size>.png, to check anchors.
+// -affuiStates: also render the screen with all buttons in each of their states, to <Screen>_<state>.png.
 // -affuiCameraRender: render the stack with Camera.Render() instead of a StandardRequest.
 public static class AffuiTestHarness
 {
@@ -75,6 +76,8 @@ public static class AffuiTestHarness
                 var design = AssetDatabase.LoadAssetAtPath<AffinityUIExporter.Editor.AffuiScreen>(assetPath).size;
                 Render(prefab, design, design, Path.Combine(outDir, screen + "_with_mock.png"), true);
                 Render(prefab, design, design, Path.Combine(outDir, screen + "_ui_only.png"), false);
+                if (Environment.GetCommandLineArgs().Contains("-affuiStates"))
+                    foreach (string state in new[] { "hover", "pressed", "selected", "disabled" }) RenderState(prefab, design, outDir, screen, state);
                 foreach (string s in (OptArg("-affuiSizes") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     var wh = s.Split('x');
@@ -88,6 +91,23 @@ public static class AffuiTestHarness
             code = 1;
         }
         EditorApplication.Exit(code);
+    }
+
+    // every button of the screen in this state
+    private static void RenderState(GameObject prefab, Vector2 design, string outDir, string screen, string state)
+    {
+        string path = "Assets/__state.prefab";
+        var copy = UnityEngine.Object.Instantiate(prefab);
+        foreach (var button in copy.GetComponentsInChildren<Button>(true))
+        {
+            var s = button.spriteState;
+            var sprite = state == "hover" ? s.highlightedSprite : state == "pressed" ? s.pressedSprite : state == "selected" ? s.selectedSprite : s.disabledSprite;
+            if (button.transition == Selectable.Transition.SpriteSwap && sprite != null) ((Image)button.targetGraphic).sprite = sprite;
+        }
+        var saved = PrefabUtility.SaveAsPrefabAsset(copy, path);
+        UnityEngine.Object.DestroyImmediate(copy);
+        Render(saved, design, design, Path.Combine(outDir, $"{screen}_{state}.png"), false);
+        AssetDatabase.DeleteAsset(path);
     }
 
     private static string OptArg(string name)

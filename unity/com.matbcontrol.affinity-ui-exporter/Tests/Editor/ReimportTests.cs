@@ -42,7 +42,7 @@ namespace AffinityUIExporter.Editor.Tests
             Assert.That(prefab, Is.Not.Null, "no prefab next to " + _affuiPath);
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
             Node(instance, "Title").GetComponent<TextMeshProUGUI>().color = ProgrammerColour;   // layer the designer renames
-            Node(instance, "Button").gameObject.AddComponent<Button>();                          // added component
+            Node(instance, "Button").gameObject.AddComponent<LayoutElement>();                   // added component
             var child = new GameObject("Programmer child", typeof(RectTransform));             // added child object
             child.transform.SetParent(Node(instance, "Body").transform, false);
             Node(instance, "Panel shade").GetComponent<Image>().raycastTarget = true;           // layer the designer regroups
@@ -104,7 +104,7 @@ namespace AffinityUIExporter.Editor.Tests
         [Test]
         public void AddedComponent_Survives()
         {
-            Assert.That(Node(Variant, "Button").GetComponent<Button>(), Is.Not.Null);
+            Assert.That(Node(Variant, "Button").GetComponent<LayoutElement>(), Is.Not.Null);
         }
 
         [Test]
@@ -137,6 +137,7 @@ namespace AffinityUIExporter.Editor.Tests
         public void NoOverride_LandsOnAnotherElement()
         {
             var variant = Variant;
+            var clickable = variant.GetComponentsInChildren<Button>(true).Select(b => b.targetGraphic).ToList();
             foreach (var node in variant.GetComponentsInChildren<AffinityNode>(true))
             {
                 if (node.id == _ids["Title"] || node.id == _ids["Button"] || node.id == _ids["Title spark"]) continue;
@@ -145,8 +146,8 @@ namespace AffinityUIExporter.Editor.Tests
                 if (tmp != null) Assert.That(tmp.color, Is.Not.EqualTo(ProgrammerColour), node.name);
                 if (tmp != null && node.id != _ids["Button label"]) Assert.That(tmp.fontSize, Is.Not.EqualTo(ProgrammerFontSize), node.name);
                 var image = node.GetComponent<Image>();
-                if (image != null && node.id != _ids["Panel shade"]) Assert.That(image.raycastTarget, Is.False, node.name);
-                if (node.GetComponent<Button>() != null) Assert.Fail($"Button component moved to {node.name}");
+                if (image != null && node.id != _ids["Panel shade"]) Assert.That(image.raycastTarget, Is.EqualTo(clickable.Contains(image)), node.name);
+                if (node.GetComponent<LayoutElement>() != null) Assert.Fail($"The added component moved to {node.name}");
                 Assert.That(node.gameObject.activeSelf, Is.True, node.name);
             }
         }
@@ -216,10 +217,10 @@ namespace AffinityUIExporter.Editor.Tests
             }
         }
 
-        private static Dictionary<string, object> Find(List<object> list, string name) =>
+        internal static Dictionary<string, object> Find(List<object> list, string name) =>
             Elements(list).First(e => J.Str(e, "name") == name);
 
-        private static string Json(object value)
+        internal static string Json(object value)
         {
             var sb = new StringBuilder();
             Write(sb, value);

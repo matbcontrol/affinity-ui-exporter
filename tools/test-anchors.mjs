@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid } = new Function(`${block}\nreturn { ${names} };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -214,6 +214,28 @@ const tests = {
     const look = effectLook({ blend: 'Multiply', colour: [0.2, 0, 1] }, covered);
     assert.equal(look.differs, true);
     assert.equal(look.colour, null);
+  },
+  'fill tags'() {
+    assert.deepEqual(parseFillTag('left'), { from: 'left', value: 1 });
+    assert.deepEqual(parseFillTag('Radial, 40%'), { from: 'radial', value: 0.4 });
+    assert.deepEqual(parseFillTag('12.5 bottom'), { from: 'bottom', value: 0.125 });
+    assert.deepEqual(parseFillTag('top,150%'), { from: 'top', value: 1 });
+    for (const wrong of [true, '', '50%', 'middle', 'left,half', 'left,10,20']) assert.equal(parseFillTag(wrong), null, String(wrong));
+  },
+  'a state of a button replaces the normal look or lies on it'() {
+    const grid = (normal, state) => Array.from({ length: 100 }, (_, i) => ({ normal: normal(i), state: state(i) }));
+    assert.equal(replacesNormal(grid(() => 1, () => 1)), true); // another version
+    assert.equal(replacesNormal(grid(() => 1, (i) => (i < 85 ? 1 : 0))), true); // pressed, a little smaller
+    assert.equal(replacesNormal(grid(() => 1, (i) => (i < 40 ? 1 : 0))), false); // a sheen on the upper half
+    assert.equal(replacesNormal(grid((i) => (i % 2 ? 1 : 0), (i) => (i % 2 ? 0.1 : 0.9))), false); // a glow around it
+    assert.equal(replacesNormal(grid(() => 0.3, () => 0)), true); // nothing solid to lie on
+  },
+  'pictures that can replace each other lie on the same pixels'() {
+    const normal = { x: 10.25, y: 20, w: 100, h: 40 };
+    assert.equal(onSameGrid({ x: 8.25, y: 17, w: 104, h: 46 }, normal, 1), true);
+    assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 1), false);
+    assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 2), true); // half a pixel of the document is one of the sprite
+    assert.equal(onSameGrid({ x: 10.25, y: 20, w: 100.4, h: 40 }, normal, 1), false);
   },
   'layers of the same place stay one sprite'() {
     assert.deepEqual(splitByAnchor([item(700, 400, 50, 50), item(900, 500, 50, 50), item(1100, 600, 50, 50)], W, H), [[0, 1, 2]]);

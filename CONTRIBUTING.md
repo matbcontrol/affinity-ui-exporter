@@ -71,7 +71,7 @@ node tools/png-compare.mjs <export folder>/<Screen>_assets~/_preview.png <output
 ```
 
 `Setup` imports TextMesh Pro's resources and is needed once. `-affuiFonts` is a folder with the fonts of the design. Other options:
-`-affuiLinear`, `-affuiUrp off|gamma`, `-affuiSizes 2340x1080,1440x1080`. `png-compare.mjs` prints the mean difference and writes a picture of it.
+`-affuiLinear`, `-affuiUrp off|gamma`, `-affuiSizes 2340x1080,1440x1080`, `-affuiStates` (all buttons in each of their states). `png-compare.mjs` prints the mean difference and writes a picture of it.
 Please compare before and after a change of the exporter, the importer or the shaders. On the demo screens the mean difference is about
 1.5 of 255.
 
@@ -83,7 +83,8 @@ writes, run both scripts as above and replace the content of
 
 ## Releasing
 
-1. Set the version in `package.json`, in the first line and the `generator` of the exporter, and in `CHANGELOG.md` with the date.
+1. Set the version in `package.json`, in the first line and the `generator` of the exporter, in the git URLs of both READMEs, and in
+   `CHANGELOG.md` with the date.
 2. Make `export-to-unity.afscript` from the new exporter. In Affinity open **Window → Scripting → Script Editor**, **New Script**, paste
    `export-to-unity.js`, turn on only **File System** under the gear, and save it as "Unity UI Exporter" with the version in the
    description. Then right click it in the Scripts Library, **Export Script...**, and replace the file in `affinity/exporter`.
