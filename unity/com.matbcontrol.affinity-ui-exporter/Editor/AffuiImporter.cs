@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(19, "affui")]
+    [ScriptedImporter(20, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -671,7 +671,12 @@ namespace AffinityUIExporter.Editor
 
             var rect = ReadRect(e);
             bool isFrame = J.Str(e, "textKind") == "frame";
-            var rt = CreateRect(J.Str(e, "name", "Text"), parent, rect, parentRect, Anchor.Read(e));
+            var anchor = Anchor.Read(e);
+            // turned around its middle, as in the design; rect is the box before the turn
+            float rotation = J.Num(e, "rotation");
+            if (rotation != 0f) anchor.pivot = new Vector2(0.5f, 0.5f);
+            var rt = CreateRect(J.Str(e, "name", "Text"), parent, rect, parentRect, anchor);
+            if (rotation != 0f) rt.localEulerAngles = new Vector3(0f, 0f, -rotation);
             var tmp = rt.gameObject.AddComponent<TextMeshProUGUI>();
             if (font != null) tmp.font = font;
             _graphics[J.Str(e, "id") ?? ""] = (tmp, rect);
@@ -720,7 +725,7 @@ namespace AffinityUIExporter.Editor
 
             var effects = J.Arr(e, "effects");
             Material textMaterial = null;
-            if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, baseSize, effects);
+            if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, baseSize, effects, rotation);
             if (textMaterial == null && tmp.font != null) textMaterial = PlainTextMaterial(tmp.font);
             if (textMaterial != null && gradient != null) textMaterial = GradientMaterial(textMaterial, J.Arr(gradient, "stops"));
             if (textMaterial != null) tmp.fontSharedMaterial = textMaterial;
@@ -943,10 +948,15 @@ namespace AffinityUIExporter.Editor
 
         /// <summary>TMP SDF effects are expressed in atlas units. One screen pixel at fontSize corresponds to
         /// samplingPointSize / fontSize atlas texels, and the SDF range is GradientScale texels.</summary>
-        private Material EffectMaterial(TMP_FontAsset font, float fontSize, List<object> effects)
+        private Material EffectMaterial(TMP_FontAsset font, float fontSize, List<object> effects, float rotation)
         {
             var key = new StringBuilder(font.name).Append('|').Append(fontSize.ToString("0.#", CultureInfo.InvariantCulture));
-            foreach (var fx in effects) key.Append('|').Append(J.Str(fx, "type")).Append(J.Num(fx, "radius")).Append(J.Num(fx, "offset")).Append(J.Str(fx, "colour")).Append(J.Num(fx, "opacity")).Append('~').Append(J.Num(fx, "near"));
+            foreach (var fx in effects)
+            {
+                key.Append('|').Append(J.Str(fx, "type")).Append(J.Num(fx, "radius")).Append(J.Num(fx, "offset")).Append(J.Str(fx, "colour")).Append(J.Num(fx, "opacity")).Append('~').Append(J.Num(fx, "near"));
+                key.Append(J.Str(fx, "alignment"));
+                if (J.Num(fx, "offset") != 0f) key.Append('@').Append(ShadowAngle(fx, rotation).ToString("0.###", CultureInfo.InvariantCulture));
+            }
             if (_materials.TryGetValue(key.ToString(), out var cached)) return cached;
 
             var source = font.material;
@@ -970,7 +980,7 @@ namespace AffinityUIExporter.Editor
                     case "OuterShadow" when !underlayUsed:
                     case "OuterGlow" when !underlayUsed:
                     {
-                        float angle = J.Num(fx, "angle"), offset = J.Num(fx, "offset");
+                        float angle = ShadowAngle(fx, rotation), offset = J.Num(fx, "offset");
                         float dx = Mathf.Cos(angle) * offset, dyDown = Mathf.Sin(angle) * offset;
                         float softness = Mathf.Clamp01(radius * pxToUnits), dilate = type == "OuterGlow" ? Mathf.Clamp01(radius * pxToUnits * 0.5f) : 0f;
                         if (J.Has(fx, "near")) colour.a = Mathf.Clamp01(J.Num(fx, "near") / UnderlayNear(softness, dilate, GlowReach * fontSize * pxToUnits));
@@ -1004,6 +1014,9 @@ namespace AffinityUIExporter.Editor
             _materials[key.ToString()] = m;
             return m;
         }
+
+        // A shadow falls in the same direction however the text is turned, but the material turns with the text.
+        private static float ShadowAngle(object effect, float rotation) => J.Num(effect, "angle") - rotation * Mathf.Deg2Rad;
 
         private const float GlowReach = 0.1f; // of the font size, as in the exporter
 

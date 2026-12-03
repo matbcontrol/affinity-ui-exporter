@@ -2,6 +2,20 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- Rotated text stays live and keeps its angle, also in rotated groups. Its shadow falls in the same direction as in the design.
+
+### Changed
+
+- Skewed and mirrored text becomes a sprite instead of straight live text. Tag the layer `[live]` to keep it as text.
+
+### Fixed
+
+- Texts whose shadows only differ in their direction no longer share one material.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

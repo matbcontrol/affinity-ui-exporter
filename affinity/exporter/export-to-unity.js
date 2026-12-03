@@ -316,9 +316,9 @@ function measurePaint(node) {
   }
   if (colours.size > 1) return null;
 
-  const box = exactBox(node), text = node.spreadBaseBox;
+  const box = exactBox(node), place = textPlace(node), text = place.rect;
   const options = NodeRenderingEngineOptions.create();
-  options.scale = Math.min(160 / text.height, 2048 / box.width);
+  options.scale = Math.min(160 / text.h, 2048 / box.width);
   options.isIsolatedRendering = true;
   const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
   const buffer = engine.createCompatibleBuffer(true).buffer;
@@ -352,10 +352,10 @@ function measurePaint(node) {
   if (!paint) return null;
   const toHex = (c) => '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('') + 'ff';
   if (paint.colour) return { colour: toHex(paint.colour) };
-  // the axis through the middle of the text
+  // the axis through the middle of the text, as if the text was not turned
   const [dx, dy] = paint.direction;
-  const cx = text.x - screen.x + text.width / 2, cy = text.y - screen.y + text.height / 2;
-  const at = (p) => { const d = p - (cx * dx + cy * dy); return { x: cx + dx * d, y: cy + dy * d }; };
+  const cx = text.x + text.w / 2, cy = text.y + text.h / 2;
+  const at = (p) => { const d = p - (cx * dx + cy * dy); return turnBack({ x: cx + dx * d, y: cy + dy * d }, text, place.rotation); };
   return { from: at(paint.start), to: at(paint.end), stops: paint.stops.map(([t, c]) => ({ at: Math.round(t * 1000) / 1000, colour: toHex(c) })) };
 }
 
@@ -395,6 +395,14 @@ function glowNear(node, fontSize) {
   return count ? Math.round(sum / count * 1000) / 1000 : undefined;
 }
 
+// the box of a text as if it was not turned, and its angle
+function textPlace(node) {
+  const upright = safe(() => uprightBox(node.baseBox, node.baseToSpreadTransform.data), null);
+  const box = safe(() => node.spreadBaseBox, null);
+  if (!upright || !isFinite(upright.x + upright.y + upright.width + upright.height)) return { rect: rectOf(box), rotation: 0 };
+  return { rect: rectOf(upright.rotation ? upright : box), rotation: upright.rotation, skewed: upright.skewed, mirrored: upright.mirrored };
+}
+
 function textNode(node, id) {
   const story = safe(() => node.story, null);
   const kind = cls(node) === 'FrameTextNode' ? 'frame' : 'art';
@@ -406,8 +414,9 @@ function textNode(node, id) {
   if (d) {
     const sx = Math.hypot(d[0], d[3]), sy = Math.hypot(d[1], d[4]);
     if (Math.abs(sx - sy) / Math.max(sx, sy) > 0.02) warn(node, `text is scaled non-uniformly (${sx.toFixed(3)} x ${sy.toFixed(3)}); exported with the average scale`);
-    if (Math.abs(d[1]) + Math.abs(d[3]) > 1e-3) warn(node, 'text is rotated or skewed; not supported yet, exported unrotated');
   }
+  const place = textPlace(node);
+  if (place.skewed || place.mirrored) warn(node, `live text cannot be ${place.skewed ? 'skewed' : 'mirrored'}; exported without it`);
 
   const len = safe(() => story.length, 0);
   let gradientFill = false;
@@ -471,7 +480,8 @@ function textNode(node, id) {
     kind: 'text',
     id,
     name: cleanName(node),
-    rect: rectOf(safe(() => node.spreadBaseBox, null)),
+    rect: place.rect,
+    rotation: place.rotation || undefined,
     textKind: kind,
     text: safe(() => node.text, ''),
     runs,
@@ -501,6 +511,9 @@ function liveTextBlockers(node) {
   if (painted.length && (reasons.length || !textPaint(node))) reasons.push(...painted);
   const blend = blendOf(node);
   if (blend !== 'Normal') reasons.push('blend ' + blend);
+  const place = textPlace(node);
+  if (place.skewed) reasons.push('skewed');
+  if (place.mirrored) reasons.push('mirrored');
   return [...new Set(reasons)];
 }
 
@@ -1168,6 +1181,29 @@ function effectLook({ blend, colour }, samples) {
   const asItIs = points.reduce((sum, p) => sum + p.open * distance(p.goal, colour), 0);
   const recoloured = points.reduce((sum, p) => sum + p.own * distance(p.goal, average), 0);
   return { differs: true, colour: recoloured < 0.7 * asItIs ? average : null };
+}
+
+// Where a turned text lies: b is its box before the transform m ([xx, xy, x, yx, yy, y], Y down). The result has the same
+// middle and the size of the text along its own axes; it has to be turned by rotation (degrees, clockwise) around its middle.
+function uprightBox(b, m) {
+  const cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+  const w = Math.hypot(m[0], m[3]), h = Math.hypot(m[1], m[4]);
+  const mirrored = m[0] * m[4] - m[1] * m[3] < 0;
+  const skewed = Math.abs(m[0] * m[1] + m[3] * m[4]) > 0.01 * w * h;
+  const degrees = Math.atan2(mirrored && m[0] < 0 ? -m[3] : m[3], mirrored ? Math.abs(m[0]) : m[0]) * 180 / Math.PI;
+  const rotation = Math.abs(degrees) < 0.02 ? 0 : Math.round(degrees * 1000) / 1000;
+  return {
+    x: m[0] * cx + m[1] * cy + m[2] - b.width * w / 2, y: m[3] * cx + m[4] * cy + m[5] - b.height * h / 2,
+    width: b.width * w, height: b.height * h, rotation, skewed, mirrored,
+  };
+}
+
+// a point of the turned text, where it was before the turn
+function turnBack(p, box, rotation) {
+  if (!rotation) return p;
+  const a = -rotation * Math.PI / 180, cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  const x = p.x - cx, y = p.y - cy;
+  return { x: cx + x * Math.cos(a) - y * Math.sin(a), y: cy + x * Math.sin(a) + y * Math.cos(a) };
 }
 // </anchors>
 
@@ -1874,7 +1910,7 @@ function writeScreen(doc, dir, name) {
   })(rootChildren);
   const prune = (list) => list.filter((e) => !e.skip).map((e) => (e.kind === 'group' ? Object.assign(e, { children: prune(e.children) }) : e));
   const tree = prune(rootChildren);
-  (function textBoxes(list) { for (const e of list) { if (e.kind === 'text') e.box = e.rect; if (e.children) textBoxes(e.children); } })(tree);
+  (function textBoxes(list) { for (const e of list) { if (e.kind === 'text') e.box = e.rotation ? rectOf(safe(() => entryNodes.get(e)[0].spreadBaseBox, null)) || e.rect : e.rect; if (e.children) textBoxes(e.children); } })(tree);
   computeGroupRects(tree);
   anchorEntries(tree, { x: 0, y: 0, w: screen.w, h: screen.h }, BOTH_AXES);
   (function dropBoxes(list) { for (const e of list) { delete e.box; if (e.children) dropBoxes(e.children); } })(tree);

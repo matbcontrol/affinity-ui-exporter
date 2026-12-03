@@ -12,7 +12,7 @@ The same prefab on screens of other proportions:
 
 The spark behind the title is an Add layer over a bright area, one of the known [limitations](#limitations).
 
-- **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow, outline and linear gradients.
+- **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, rotation (since 1.2), shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
 - **Buttons and bars** come out working when the designer tags them, with hover, pressed and disabled looks from the design (since 1.1).
@@ -322,7 +322,7 @@ projects the feature does nothing.
 - Stretched sprites without a uniform middle are distorted on other proportions, unless they have a `[9slice:...]` tag.
 - Sliced sprites expect the canvas' **Reference Pixels Per Unit** to be 100 (Unity's default); other values scale the borders.
 - Vector shapes are baked to sprites (at `bakeScale`), not rebuilt as live vectors.
-- Rotated or skewed text is exported unrotated.
+- Skewed and mirrored text becomes a sprite. Up to 1.1 it was exported straight, and so was rotated text.
 - Very large live text has slightly rounded corners, like all TextMesh Pro text; tag a decorative title `[bake]` to keep it exact.
 - Add layers over bright areas come out a little brighter than in Affinity, which limits the sum before it applies the
   opacity. GPU blending cannot do that.
