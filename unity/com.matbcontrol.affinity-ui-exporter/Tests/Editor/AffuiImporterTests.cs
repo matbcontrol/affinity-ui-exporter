@@ -185,6 +185,7 @@ namespace AffinityUIExporter.Editor.Tests
                             AssertRect(actual, expected, label);
                             continue;
                         }
+                        if (J.Str(J.Obj(e, "fill"), "from") == "radial") continue; // centred on the shape (ControlTests)
                         // transparent borders are cut off, so a sprite can be smaller than its rect in the file
                         Assert.That(actual.xMin, Is.GreaterThanOrEqualTo(expected.xMin - 0.01f), label);
                         Assert.That(actual.yMin, Is.GreaterThanOrEqualTo(expected.yMin - 0.01f), label);
@@ -259,6 +260,7 @@ namespace AffinityUIExporter.Editor.Tests
                     var rt = (RectTransform)s.nodesById[J.Str(e, "id")].transform;
                     var image = rt.GetComponent<Image>();
                     var sprite = image.sprite;
+                    if (J.Obj(e, "fill") != null) continue; // bars are never sliced (ControlTests)
                     Assert.That(image.type, Is.EqualTo(sprite.border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced), rt.name);
                     if (image.type != Image.Type.Sliced) continue;
                     sliced.Add(rt.name);

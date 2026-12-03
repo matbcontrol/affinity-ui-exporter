@@ -60,6 +60,8 @@ const checks = {
     if (!exporter.startsWith(`// Unity UI Exporter for Affinity ${version} `)) problem('affinity/exporter/export-to-unity.js: other version in the first line');
     if (!exporter.includes(`generator: 'Unity UI Exporter for Affinity ${version}'`)) problem('affinity/exporter/export-to-unity.js: other version in "generator"');
     if (!section) problem(`CHANGELOG.md has no section for ${version}`);
+    for (const f of ['README.md', 'README.ru.md'])
+      for (const [url, tag] of read(f).matchAll(/\.git\?path=[^\s`#]+(?:#(\S+?))?(?=[\s`])/g)) if (tag !== 'v' + version) problem(`${f}: the git URL installs ${tag ?? 'the unreleased state'}, not v${version}: ${url}`);
     for (const f of files.filter((f) => f.endsWith('.affui'))) {
       const { generator } = JSON.parse(read(f));
       const exported = generator.match(/ (\d+\.\d+)\.\d+$/)?.[1]; // a new patch version needs no new export
@@ -70,7 +72,7 @@ const checks = {
     for (const f of files.filter((f) => f.endsWith('.affui'))) {
       const { assetsFolder, mocks, root, preview } = JSON.parse(read(f));
       const used = new Set([preview, ...mocks.map((m) => m.image)].filter(Boolean));
-      (function walk(list) { for (const e of list) { for (const k of ['image', 'without', 'background']) if (e[k]) used.add(e[k]); walk(e.children ?? []); } })(root);
+      (function walk(list) { for (const e of list) { for (const k of ['image', 'without', 'background']) if (e[k]) used.add(e[k]); for (const state of Object.values(e.states ?? {})) used.add(state.image); walk(e.children ?? []); } })(root);
       const folder = `${dirname(f)}/${assetsFolder}/`;
       const present = new Set(files.filter((x) => x.startsWith(folder)).map((x) => x.slice(folder.length)));
       for (const x of used) if (!present.has(x)) problem(`${f}: ${x} is missing`);

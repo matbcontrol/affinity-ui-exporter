@@ -118,6 +118,20 @@ While the pictures are rendered, the effects are changed in the document and the
 after every command, so the changes of all layers are one command: one pass for all sprites, one for the layers without their
 effects, and one each for the first effects, the second effects and so on.
 
+### Buttons and bars
+
+Buttons and bars are tagged, not guessed. A group with such a layer inside stays a container, because the layer needs an object of its
+own; inside a group with effects or masks the tags are ignored and reported.
+
+- **`[button]`**: the graphic that reacts is the sprite of the `[normal]` layer or of the lowest one. When the group has states, that
+  layer is a sprite alone, so that a swap does not take an icon away. Layers with `[hover]`, `[pressed]`, `[selected]` and `[disabled]`
+  are no elements. `replacesNormal` compares their opacity with the normal look on a 24 × 24 grid: a layer that covers at least 60% of
+  its solid part is rendered alone, others together with it.
+- A sprite swap draws the new sprite into the same rectangle, so all looks must lie on the same pixels. When their boxes differ by a
+  fraction of a pixel (`onSameGrid`), all of them are rendered as the whole screen, and the importer trims them to a common area.
+- **`[fill:...]`**: a sprite alone, never sliced, with the box of the shape without its effects.
+- Hidden layers are shown while the pictures are rendered. The SDK tells their boxes, but draws them empty.
+
 ### Gradient text
 
 Colour and gradient overlays have blend modes, opacities and their own coordinate systems. The exporter does not recompute them:
@@ -178,6 +192,10 @@ it the element keeps its distance to the parent's top-left corner.
                                              // optional "without": "004_frame_without_effects.png": the sprite is
                                              // a shadow or glow, the part of image that this picture of the same
                                              // layer does not have; it lies below the layer and has one colour
+                                             // optional "states": { "hover|pressed|selected|disabled": { "image",
+                                             // "rect" } }: other looks of this sprite, on the same pixel grid
+                                             // optional "fill": { "from": "left|right|top|bottom|radial",
+                                             // "value": 0.7, "box": Rect }: a bar; box is the shape without effects
                                              // optional "slice": { "left", "top", "right", "bottom" }: 9-slice borders in
                                              // document pixels from the edges of rect; true: the reader should find them;
                                              // false: never slice. Without the field the reader decides
@@ -201,6 +219,9 @@ it the element keeps its distance to the parent's top-left corner.
                                              // optional "near" for glows: average opacity up to a tenth of the font
                                              // size away from the letters
 ```
+
+Every element can have `"button": { "target": "<id>", "hit": Rect }`: the element is a button, target is the sprite or text that reacts
+(itself or an element inside), and hit is the area for the pointer. Without `hit` it is the whole target.
 
 Readers must ignore unknown fields. Breaking changes increase `version`.
 
@@ -234,6 +255,12 @@ Template contents:
   (alpha with − alpha without) / (1 − alpha without). The part an opaque layer hides is filled smoothly from coarser versions of the
   image, so that the sprite can be stored small. For slicing it is filled with the closest pixels, which keeps the columns and
   rows along straight edges equal.
+- `button` → a `Button` on the element. The target gets `raycastTarget`, and `raycastPadding` for the difference between its rectangle and
+  `hit`. With `states` the transition is a sprite swap. The pictures of the states are put on a canvas of the size they need together;
+  they are sliced only when the normal look is. `AffuiPrefabSync` only writes the target, the transition and the sprites, and removes
+  the `Button` only when it came from the design (`AffinityNode.button`).
+- `fill` → a filled `Image` with `AffinityFill`, which maps its value to the part of the sprite that the shape covers. The canvas of a
+  radial one is extended until the middle of the shape is the middle of the sprite.
 - **9-slice** (`SpriteSlicer`): the longest range of equal columns and of equal rows is found in each sprite (premultiplied,
   tolerance 1/255, compared with the first column of the range so that slow gradients do not count). A sprite is sliced when
   a range takes at least half of its axis; then a central range of two pixels is enough on the other axis, which keeps the

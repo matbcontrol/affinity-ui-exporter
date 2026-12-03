@@ -26,7 +26,9 @@
 // Layer name tags (case-insensitive): [mock] skip, [bake] force bake, [live] force live (text), [anchor:top-right],
 // [stretch], [stretch:x], [stretch:y] how the element follows its parent when the screen has another size; [9slice],
 // [9slice:24], [9slice:24,16], [9slice:left,top,right,bottom] own sprite with fixed corners and edges, [9slice:off] own
-// sprite without; [split] on a group: every layer in it becomes an object of its own.
+// sprite without; [split] on a group: every layer in it becomes an object of its own; [button] a button, with the layers
+// [normal], [hover], [pressed], [selected] and [disabled] in its group as states (they can be hidden); [fill:left],
+// [fill:right], [fill:top], [fill:bottom], [fill:radial] a bar or a timer, drawn full, [fill:left,70%] with a first value.
 //
 // Never saves or closes the document and never edits geometry; layers hidden and effects changed for a moment during an
 // export are restored, and so is the selection.
@@ -504,8 +506,18 @@ function liveTextBlockers(node) {
 function isLiveText(node) {
   if (!isText(node)) return false;
   const tags = tagsOf(node);
-  if (tags.bake) return false;
+  if (tags.bake || tags.fill !== undefined) return false;
   return tags.live || liveTextBlockers(node).length === 0;
+}
+
+// Layers inside a group that become buttons, states of a button, or bars: they need objects of their own.
+function controlsIn(group) {
+  return children(group).flatMap((n) => {
+    const tags = tagsOf(n), bar = tags.fill !== undefined && !tags.mock;
+    if (safe(() => n.isVisible, true) === false && !bar && !(stateOf(n) && tagsOf(group).button !== undefined)) return [];
+    if (bar || tags.button !== undefined || (stateOf(n) && tagsOf(group).button !== undefined)) return [n];
+    return isGroup(n) && !tags.bake && !tags.mock ? controlsIn(n) : [];
+  });
 }
 
 function containsLive(node) {
@@ -576,7 +588,9 @@ function pixelAt(picture, x, y) {
   return [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, px[i + 3] / 255];
 }
 
-const visibleLayers = (nodes) => nodes.filter((n) => safe(() => n.isVisible, true) !== false && exactBox(n));
+// layers shown for a moment during the export: states of buttons and hidden bars
+const offstage = new Set();
+const visibleLayers = (nodes) => nodes.filter((n) => safe(() => n.isVisible, true) !== false && !offstage.has(String(n.nodeId)) && exactBox(n));
 function siblingsBelow(node) {
   const all = children(node.parent);
   return visibleLayers(all.slice(0, all.findIndex((n) => String(n.nodeId) === String(node.nodeId))));
@@ -657,6 +671,18 @@ function effectChanges(nodes) {
   return changes;
 }
 
+// Runs fn while hidden layers are shown.
+function withShown(doc, layers, fn) {
+  if (!layers.length) return fn();
+  const setVisible = (visible) => doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, layers), visible));
+  try {
+    setVisible(true);
+    return fn();
+  } finally {
+    setVisible(false);
+  }
+}
+
 // Runs fn while the effects are changed. Affinity draws the open document again after every command, so all changes are one.
 function withEffects(doc, changes, fn) {
   if (!changes.length) return fn();
@@ -687,6 +713,20 @@ function withEffects(doc, changes, fn) {
   } finally {
     set(originals);
   }
+}
+
+// ---------------------------------------------------------------- buttons
+
+const BUTTON_STATES = ['hover', 'pressed', 'selected', 'disabled'];
+const stateOf = (node) => BUTTON_STATES.find((state) => tagsOf(node)[state] !== undefined);
+
+// What the pointer hits: the shape of the layers without their shadows and glows.
+const hitBox = (nodes) => boxIn(screenAreaBox(), nodes);
+
+// The layer that the states replace: [normal], or the lowest sprite of the button.
+function normalLayer(button) {
+  const layers = visibleLayers(children(button)).filter((n) => !stateOf(n) && !tagsOf(n).mock);
+  return layers.find((n) => tagsOf(n).normal !== undefined) || layers.find((n) => !isText(n) || !isLiveText(n)) || null;
 }
 
 function groupIsSplittable(node) {
@@ -780,6 +820,30 @@ function parseSliceTag(value) {
   if (!n.every((v) => v >= 0 && isFinite(v)) || ![1, 2, 4].includes(n.length)) return null;
   const [left, top = left, right = left, bottom = top] = n;
   return { left, top, right, bottom };
+}
+
+// [fill:left] etc. -> { from, value }, or null when it is not understood. The bar grows from this side, a radial one clockwise
+// from the top.
+function parseFillTag(value) {
+  const words = String(value).toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  const from = words.find((w) => ['left', 'right', 'top', 'bottom', 'radial'].includes(w));
+  const rest = words.filter((w) => w !== from);
+  if (!from || rest.length > 1 || (rest.length && !/^\d+(\.\d+)?%?$/.test(rest[0]))) return null;
+  return { from, value: rest.length ? Math.min(1, parseFloat(rest[0]) / 100) : 1 };
+}
+
+// How a state of a button relates to its normal look. samples: { normal, state } opacities on a grid, 0 to 1.
+// A layer that covers most of the normal look is another version of it; a sheen or a glow is drawn together with it.
+function replacesNormal(samples) {
+  const normal = samples.filter((p) => p.normal >= 0.5);
+  return normal.length === 0 || normal.filter((p) => p.state >= 0.5).length >= 0.6 * normal.length;
+}
+
+// Two pictures { x, y, w, h } of the same thing can take each other's place when their pixels lie on the same grid.
+function onSameGrid(a, b, scale) {
+  const whole = (v) => Math.abs(v - Math.round(v)) <= 0.05;
+  const sizes = (p, q) => Math.abs(p - q) <= 0.02 || (whole(p * scale) && whole(q * scale));
+  return whole((a.x - b.x) * scale) && whole((a.y - b.y) * scale) && sizes(a.w, b.w) && sizes(a.h, b.h);
 }
 
 const overlapArea = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
@@ -1297,7 +1361,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
   // one sprite per place of the screen the layers belong to, and one for every layer with a [9slice] tag
   const makeBakes = (nodes, blend) => {
     for (const n of nodes) separated.delete(String(n.nodeId)); // they come again when an Overlay layer joins them
-    const own = (n) => splitAll || tagsOf(n)['9slice'] !== undefined;
+    const own = (n) => splitAll || ['9slice', 'fill', 'button'].some((tag) => tagsOf(n)[tag] !== undefined) || (states.length > 0 && normal && String(n.nodeId) === String(normal.nodeId));
     if (nodes.length < 2 || (!area && !nodes.some(own))) return makeSprites(nodes, blend);
     const within = area || screenAreaBox(), auto = !!area && autoAnchors();
     const items = nodes.map((n) => ({
@@ -1327,6 +1391,10 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
   };
 
   const splitAll = !isScreenRoot && !!tagsOf(container).split;
+  const isButton = !isScreenRoot && tagsOf(container).button !== undefined;
+  const states = isButton ? children(container).filter((n) => stateOf(n) && exactBox(n)) : [];
+  const normal = isButton ? normalLayer(container) : null;
+  for (const n of states) offstage.add(String(n.nodeId));
   let scene = [], reference = [];
   if (isScreenRoot) {
     const layers = children(container).filter((n) => safe(() => n.isVisible, true) !== false && exactBox(n));
@@ -1343,8 +1411,12 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
   for (const node of children(container)) {
     if (inScene.has(String(node.nodeId))) continue;
     parentPath.set(String(node.nodeId), (parentPath.get(String(container.nodeId)) || '') + '/' + safe(() => node.description, '?'));
-    if (safe(() => node.isVisible, true) === false) continue;
     const tags = tagsOf(node);
+    if (states.includes(node)) continue;
+    if (safe(() => node.isVisible, true) === false) {
+      if (tags.fill === undefined || tags.mock) continue;
+      offstage.add(String(node.nodeId)); // a design can show a bar half empty and keep the full one hidden
+    }
     if (tags.mock) {
       mocks.push([node]);
       continue;
@@ -1354,6 +1426,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     if (isText(node) && isLiveText(node)) {
       flush();
       const textEntry = textNode(node, idFor(node));
+      if (tags.button !== undefined) textEntry.button = { target: textEntry.id };
       entryNodes.set(textEntry, [node]);
       out.push(textEntry);
       continue;
@@ -1362,7 +1435,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       warn(node, `text baked to keep its look (${liveTextBlockers(node).join(', ')}); tag the layer [live] if code must change it`, 'info');
     }
 
-    if (isGroup(node) && (tags.split || containsLive(node) || blendsThrough(node, run && !run.blend ? run.nodes.filter((n) => !coversScreen(n)) : []))) {
+    if (isGroup(node) && tags.fill === undefined && (tags.split || tags.button !== undefined || controlsIn(node).length || containsLive(node) || blendsThrough(node, run && !run.blend ? run.nodes.filter((n) => !coversScreen(n)) : []))) {
       const blockers = groupIsSplittable(node);
       if (!blockers.length) {
         if (tags['9slice'] !== undefined) warn(node, 'the [9slice] tag works on sprites: put it on the background layer inside this group');
@@ -1370,14 +1443,15 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
         const group = { kind: 'group', id: idFor(node), name: cleanName(node), opacity: safe(() => node.globalOpacity, 1), children: [] };
         const box = area && exactBox(node);
         const resizes = box && groupResizes(node, group.id, area);
-        walkContainer(node, group.children, depth + 1, false, resizes ? { x: box.x, y: box.y, width: box.width, height: box.height, resizes } : null);
+        const button = walkContainer(node, group.children, depth + 1, false, resizes ? { x: box.x, y: box.y, width: box.width, height: box.height, resizes } : null);
+        if (button) group.button = button;
         entryNodes.set(group, [node]);
         out.push(group);
         continue;
       }
       const texts = [];
       (function collect(n) { for (const c of children(n)) { if (isText(c)) texts.push(cleanName(c)); else if (isGroup(c)) collect(c); } })(node);
-      warn(node, `group has ${blockers.join(', ')}; baked whole${tags.split ? ', [split] is ignored' : ''}${texts.length ? `, so text inside is baked too: ${texts.join(', ')}` : ''}`);
+      warn(node, `group has ${blockers.join(', ')}; baked whole${tags.split ? ', [split] is ignored' : ''}${controlsIn(node).length ? `, the tags of these layers are ignored: ${controlsIn(node).map(cleanName).join(', ')}` : ''}${texts.length ? `, so text inside is baked too: ${texts.join(', ')}` : ''}`);
     }
 
     // decorative node -> bake
@@ -1435,6 +1509,24 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     run.nodes.push(node);
   }
   flush();
+  if (!isButton) return null;
+
+  // the graphic that reacts to the pointer, and the states that replace it
+  const runOfNormal = normal && runsToBake.find((r) => !r.effect && r.nodes.some((n) => String(n.nodeId) === String(normal.nodeId)));
+  const firstOf = (list, kind) => { for (const e of list) { if (e.kind === kind) return e; const inside = e.children && firstOf(e.children, kind); if (inside) return inside; } return null; };
+  const target = (runOfNormal && runOfNormal.entry) || firstOf(out, 'bake') || firstOf(out, 'text');
+  if (!target) {
+    warn(container, 'a button needs a visible layer that reacts to the pointer; exported as a plain group');
+    return null;
+  }
+  for (const node of states) {
+    const state = stateOf(node);
+    parentPath.set(String(node.nodeId), (parentPath.get(String(container.nodeId)) || '') + '/' + safe(() => node.description, '?'));
+    if (!runOfNormal) warn(node, `[${state}] is ignored: the button has no sprite of its own that it could replace (tag one [normal])`);
+    else if (runsToBake.some((r) => r.state === state && r.of === runOfNormal)) warn(node, `there is already a layer for [${state}], this one is ignored`);
+    else runsToBake.push({ entry: { name: cleanName(node) + ' ' + state, sources: [pathOf(node)] }, nodes: [node], state, of: runOfNormal });
+  }
+  return { target: target.id };
 }
 
 function computeGroupRects(entries) {
@@ -1556,6 +1648,34 @@ const sanitize = (s) => s.replace(/[^A-Za-z0-9_\-]+/g, '_').replace(/^_+|_+$/g, 
 
 const isArtboard = (n) => safe(() => n.isArtboardEnabled, false) === true;
 
+// the opacity of a button's normal look and of one of its states, on a grid
+function opacitiesOf(normal, state) {
+  const b = unionBox(normal.map(exactBox).filter(Boolean).map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })));
+  const looks = normal.map(pictureOf).filter(Boolean), other = pictureOf(state);
+  const samples = [];
+  for (let r = 0; r < 24; r++) for (let c = 0; c < 24; c++) {
+    const x = b.x + (c + 0.5) / 24 * b.w, y = b.y + (r + 0.5) / 24 * b.h;
+    samples.push({ normal: Math.max(0, ...looks.map((p) => pixelAt(p, x, y)[3])), state: other ? pixelAt(other, x, y)[3] : 0 });
+  }
+  return samples;
+}
+
+// [fill] and [button] on the layer of a sprite
+function describeControl(r) {
+  const tagged = (tag) => r.nodes.find((n) => tagsOf(n)[tag] !== undefined);
+  const bar = tagged('fill');
+  if (bar) {
+    const fill = parseFillTag(tagsOf(bar).fill);
+    if (!fill) warn(bar, `[fill:${tagsOf(bar).fill === true ? '' : tagsOf(bar).fill}] is not understood; use [fill:left], [fill:right], [fill:top], [fill:bottom] or [fill:radial], with [fill:left,70%] for a first value`);
+    else if (r.nodes.length > 1) warn(bar, 'the [fill] tag is ignored: the layer is baked together with others because of a blend mode like Overlay');
+    else {
+      r.entry.fill = { ...fill, box: hitBox([bar]) };
+      r.entry.slice = false;
+    }
+  }
+  if (tagged('button')) r.entry.button = { target: r.entry.id };
+}
+
 function exportScreen(doc, dir, name) {
   const assets = dir + '/' + name + '_assets~';
   // start from an empty assets folder so renamed runs do not leave stale sprites behind
@@ -1605,25 +1725,45 @@ function exportScreen(doc, dir, name) {
       r.error = exportNodes(doc, r.nodes, path, r.rect);
     }
   };
-  // first the layers of the whole screen without the effects that have sprites of their own
-  const layers = visible.filter((r) => !r.effect), changes = [];
-  for (const r of layers) {
-    if (r.background) continue;
-    for (const n of r.nodes) collectBakedFonts(n);
-    for (const c of effectChanges(r.nodes)) if (!changes.some((o) => sameEffect(o.effect, c.effect))) changes.push(c);
-  }
-  withEffects(doc, changes, () => layers.forEach(render));
-  // then the layers with such effects: without all of them, with the first ones, with the second ones...
-  const hidden = [...glowing.values()].flatMap((g) => effectChanges(g.run.nodes)).map((c) => (c.hide ? { ...c, keepBox: true } : c)); // all pictures cover the same area
-  withEffects(doc, hidden, () => [...glowing.values()].forEach((g) => render(g.run)));
-  for (let i = 0, shown; (shown = [...glowing.values()].map((g) => g.effects[i]).filter(Boolean)).length; i++) {
-    const others = hidden.filter((c) => !shown.some((r) => sameEffect(c.effect, r.effect)));
-    const recoloured = shown.filter((r) => r.entry.blend === 'Normal').map(({ effect }) => ({ effect, colour: lookOf(effect, []).colour })).filter((c) => c.colour);
-    withEffects(doc, others.concat(recoloured), () => shown.forEach(render));
-  }
+  const hiddenLayers = visible.flatMap((r) => (r.background ? [] : r.nodes)).filter((n) => safe(() => n.isVisible, true) === false);
+  withShown(doc, hiddenLayers, () => {
+    for (const r of visible) {
+      if (!r.state) continue;
+      r.alone = r.nodes[0];
+      if (!replacesNormal(opacitiesOf(r.of.nodes, r.alone))) r.nodes = r.of.nodes.concat(r.alone); // drawn together
+      if (isGroup(r.alone) && containsLive(r.alone)) warn(r.alone, `text inside a [${r.state}] layer is baked; the label of the button stays above it`);
+    }
+    // first the layers of the whole screen without the effects that have sprites of their own
+    const layers = visible.filter((r) => !r.effect), changes = [];
+    for (const r of layers) {
+      if (r.background) continue;
+      for (const n of r.nodes) collectBakedFonts(n);
+      for (const c of effectChanges(r.nodes)) if (!changes.some((o) => sameEffect(o.effect, c.effect))) changes.push(c);
+    }
+    withEffects(doc, changes, () => {
+      layers.forEach(render);
+      // the states of a button must lie on the same pixels as its normal look
+      for (const normal of new Set(layers.filter((r) => r.state).map((r) => r.of))) {
+        const looks = [normal, ...layers.filter((r) => r.of === normal)];
+        if (looks.some((r) => !onSameGrid(r.rect, normal.rect, CONFIG.bakeScale))) for (const r of looks) { r.wholeScreen = true; render(r); }
+      }
+    });
+    // then the layers with such effects: without all of them, with the first ones, with the second ones...
+    const hidden = [...glowing.values()].flatMap((g) => effectChanges(g.run.nodes)).map((c) => (c.hide ? { ...c, keepBox: true } : c)); // all pictures cover the same area
+    withEffects(doc, hidden, () => [...glowing.values()].forEach((g) => render(g.run)));
+    for (let i = 0, shown; (shown = [...glowing.values()].map((g) => g.effects[i]).filter(Boolean)).length; i++) {
+      const others = hidden.filter((c) => !shown.some((r) => sameEffect(c.effect, r.effect)));
+      const recoloured = shown.filter((r) => r.entry.blend === 'Normal').map(({ effect }) => ({ effect, colour: lookOf(effect, []).colour })).filter((c) => c.colour);
+      withEffects(doc, others.concat(recoloured), () => shown.forEach(render));
+    }
+  });
   for (const r of visible) {
     const { file, rect, error } = r;
     if (error) warn(r.nodes[0], 'export failed: ' + error, 'error');
+    if (r.state) {
+      if (!error) (r.of.entry.states = r.of.entry.states || {})[r.state] = { image: file, rect };
+      continue;
+    }
     if (r.underlay && !error) {
       if (pngHasAlpha(assets + '/' + file)) {
         // the sprite is not opaque, so the background below it would show through twice
@@ -1634,8 +1774,19 @@ function exportScreen(doc, dir, name) {
       }
     }
     if (!r.background) r.entry.slice = sliceOf(r.nodes, rect);
+    if (!r.background && !r.effect) describeControl(r);
     Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale, box: r.background ? rect : boxIn(screenAreaBox(), r.nodes) });
   }
+  // the area that the pointer hits, for every graphic a button reacts with
+  (function hits(list) {
+    for (const e of list) {
+      if (e.button) {
+        const r = runsToBake.find((run) => run.entry.id === e.button.target && !run.state);
+        if (r && r.rect) e.button.hit = hitBox(r.nodes);
+      }
+      if (e.children) hits(e.children);
+    }
+  })(rootChildren);
   const prune = (list) => list.filter((e) => !e.skip).map((e) => (e.kind === 'group' ? Object.assign(e, { children: prune(e.children) }) : e));
   const tree = prune(rootChildren);
   (function textBoxes(list) { for (const e of list) { if (e.kind === 'text') e.box = e.rect; if (e.children) textBoxes(e.children); } })(tree);

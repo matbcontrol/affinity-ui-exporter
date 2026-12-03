@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(17, "affui")]
+    [ScriptedImporter(18, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -60,6 +60,9 @@ namespace AffinityUIExporter.Editor
         private readonly Dictionary<string, TMP_FontAsset> _fontCache = new Dictionary<string, TMP_FontAsset>();
         private readonly HashSet<string> _usedIdentifiers = new HashSet<string>();
         private readonly List<PendingSprite> _sprites = new List<PendingSprite>();
+        private readonly Dictionary<string, (Graphic graphic, Rect rect)> _graphics = new Dictionary<string, (Graphic, Rect)>();
+        private readonly Dictionary<string, SpriteState> _states = new Dictionary<string, SpriteState>();
+        private readonly List<(GameObject element, object button)> _buttons = new List<(GameObject, object)>();
         private List<AffuiFontMap> _fontMaps;
         private Shader _blendShader;
         private Shader _textShader;
@@ -72,6 +75,9 @@ namespace AffinityUIExporter.Editor
             _glyphs.Clear();
             _usedIdentifiers.Clear();
             _sprites.Clear();
+            _graphics.Clear();
+            _states.Clear();
+            _buttons.Clear();
 
             var data = MiniJson.Parse(File.ReadAllText(ctx.assetPath, Encoding.UTF8)) as Dictionary<string, object>;
             if (data == null || J.Str(data, "format") != "affui")
@@ -126,6 +132,7 @@ namespace AffinityUIExporter.Editor
 
             BuildChildren(J.Arr(data, "root"), rootRt, screenRect);
             BuildAtlases();
+            CreateButtons();
 
             var report = J.Arr(data, "report");
             if (report != null)
@@ -189,6 +196,7 @@ namespace AffinityUIExporter.Editor
                 var marker = rt.gameObject.AddComponent<AffinityNode>();
                 marker.id = J.Str(e, "id");
                 marker.kind = kind;
+                if (J.Obj(e, "button") != null) _buttons.Add((rt.gameObject, J.Obj(e, "button")));
                 var sources = J.Arr(e, "sources");
                 marker.source = sources != null ? string.Join("\n", sources.Select(s => s as string)) : null;
             }
@@ -241,9 +249,9 @@ namespace AffinityUIExporter.Editor
             return rt;
         }
 
-        private static Rect ReadRect(object e)
+        private static Rect ReadRect(object e, string key = "rect")
         {
-            var r = J.Obj(e, "rect");
+            var r = J.Obj(e, key);
             return r == null ? new Rect() : new Rect(J.Num(r, "x"), J.Num(r, "y"), J.Num(r, "w"), J.Num(r, "h"));
         }
 
@@ -262,7 +270,7 @@ namespace AffinityUIExporter.Editor
         // a sprite whose texture is created once all sprites of the screen are known
         private sealed class PendingSprite
         {
-            public Image image;
+            public Action<Sprite> assign;
             public PixelImage pixels;
             public Vector4 border;
             public float pixelsPerUnit;
@@ -300,7 +308,13 @@ namespace AffinityUIExporter.Editor
             if (!string.IsNullOrEmpty(background) && File.Exists(Path.Combine(_assetsDir, background)))
                 pixels.CutBackground(PixelImage.Load(Path.Combine(_assetsDir, background)));
 
-            if (trimTransparentBorders)
+            var states = J.Obj(e, "states") as Dictionary<string, object>;
+            var looks = new Dictionary<string, PixelImage>();
+            if (states != null)
+            {
+                LoadStates(states, looks, ref pixels, ref rect);
+            }
+            else if (trimTransparentBorders)
             {
                 // the crop is in pixels; layout is in document pixels. The image covers exactly the rect, which can have a
                 // fractional size, so the scale is a little off the bake scale.
@@ -310,8 +324,11 @@ namespace AffinityUIExporter.Editor
                 rect = new Rect(rect.x + crop.x * sx, rect.y + crop.y * sy, crop.width * sx, crop.height * sy);
             }
 
+            var fill = J.Obj(e, "fill");
+            if (J.Str(fill, "from") == "radial") CentreOn(ReadRect(fill, "box").center, ref pixels, ref rect);
+
             var anchor = Anchor.Read(e);
-            var border = Slice(ref pixels, e, designRect, rect, scale, anchor.cover);
+            var border = fill != null ? Vector4.zero : Slice(ref pixels, e, designRect, rect, scale, anchor.cover);
             if (border == Vector4.zero && smooth != null) pixels = smooth;
             pixels.FillTransparentColours();
             int full = pixels.width;
@@ -321,16 +338,146 @@ namespace AffinityUIExporter.Editor
             var rt = CreateRect(J.Str(e, "name", name), parent, rect, parentRect, anchor);
             var image = rt.gameObject.AddComponent<Image>();
             image.type = border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced;
+            if (fill != null) SetUpFill(image, fill, rect);
             image.raycastTarget = false;
             image.color = new Color(1, 1, 1, J.Num(e, "opacity", 1f));
             var material = BlendMaterial(J.Str(e, "blend", "Normal"));
             if (material != null) image.material = material;
+            string id = J.Str(e, "id") ?? name;
+            _graphics[id] = (image, rect);
             _sprites.Add(new PendingSprite
             {
-                image = image, pixels = pixels, border = border, id = J.Str(e, "id") ?? name, name = name,
+                assign = sprite => image.sprite = sprite, pixels = pixels, border = border, id = id, name = name,
                 pixelsPerUnit = 100f * scale * pixels.width / full, // "Set Native Size" keeps the size of the design
             });
+            foreach (var look in looks)
+            {
+                // a sliced image draws sprites without borders as they are, but not the other way round
+                var picture = look.Value;
+                var edges = border == Vector4.zero ? Vector4.zero : Slice(ref picture, e, designRect, rect, scale, false);
+                picture.FillTransparentColours();
+                int width = picture.width;
+                if (reduceSmoothSprites && edges == Vector4.zero) picture = picture.Reduced();
+                string state = look.Key;
+                _sprites.Add(new PendingSprite
+                {
+                    assign = sprite => SetState(id, state, sprite), pixels = picture, border = edges, id = id + "-" + state, name = name + " " + state,
+                    pixelsPerUnit = 100f * scale * picture.width / width,
+                });
+            }
             return rt;
+        }
+
+        // ------------------------------------------------------------------ buttons
+
+        // The pictures of a button's states lie on the same pixels as its normal look, but cover different areas. They get a
+        // common one, because a sprite that replaces another is drawn into the same rectangle.
+        private void LoadStates(Dictionary<string, object> states, Dictionary<string, PixelImage> looks, ref PixelImage normal, ref Rect rect)
+        {
+            float scaleX = normal.width / rect.width, scaleY = normal.height / rect.height;
+            var origin = rect.position;
+            var all = new List<(string state, PixelImage pixels, RectInt area)>();
+            void Add(string state, PixelImage pixels, Rect at)
+            {
+                var trimmed = pixels.Trimmed(out var crop);
+                all.Add((state, trimmed, new RectInt(Mathf.RoundToInt((at.x - origin.x) * scaleX) + crop.x, Mathf.RoundToInt((at.y - origin.y) * scaleY) + crop.y, trimmed.width, trimmed.height)));
+            }
+            Add(null, normal, rect);
+            foreach (var pair in states)
+            {
+                string path = ImagePath(pair.Value);
+                if (path != null) Add(pair.Key, PixelImage.Load(path), ReadRect(pair.Value));
+            }
+            int left = all.Min(l => l.area.xMin), top = all.Min(l => l.area.yMin), right = all.Max(l => l.area.xMax), bottom = all.Max(l => l.area.yMax);
+            foreach (var look in all)
+            {
+                var pixels = look.pixels.OnCanvas(look.area.x - left, look.area.y - top, right - left, bottom - top);
+                if (look.state == null) normal = pixels;
+                else looks[look.state] = pixels;
+            }
+            rect = new Rect(origin.x + left / scaleX, origin.y + top / scaleY, (right - left) / scaleX, (bottom - top) / scaleY);
+        }
+
+        private void SetState(string id, string state, Sprite sprite)
+        {
+            _states.TryGetValue(id, out var states);
+            switch (state)
+            {
+                case "hover": states.highlightedSprite = sprite; break;
+                case "pressed": states.pressedSprite = sprite; break;
+                case "selected": states.selectedSprite = sprite; break;
+                case "disabled": states.disabledSprite = sprite; break;
+            }
+            _states[id] = states;
+        }
+
+        private void CreateButtons()
+        {
+            foreach (var (element, settings) in _buttons)
+            {
+                string target = J.Str(settings, "target") ?? "";
+                if (!_graphics.TryGetValue(target, out var found)) continue;
+                var button = element.AddComponent<Button>();
+                element.GetComponent<AffinityNode>().button = true;
+                button.targetGraphic = found.graphic;
+                found.graphic.raycastTarget = true;
+                if (J.Obj(settings, "hit") != null)
+                {
+                    // shadows and glows do not react to the pointer
+                    Rect hit = ReadRect(settings, "hit"), rect = found.rect;
+                    found.graphic.raycastPadding = Vector4.Max(Vector4.zero, new Vector4(hit.xMin - rect.xMin, rect.yMax - hit.yMax, rect.xMax - hit.xMax, hit.yMin - rect.yMin));
+                }
+                if (!_states.TryGetValue(target, out var states)) continue; // Unity's colour tint
+                button.transition = Selectable.Transition.SpriteSwap;
+                button.spriteState = states;
+            }
+        }
+
+        // ------------------------------------------------------------------ bars and timers
+
+        // a radial fill turns around the middle of the sprite, which must be the middle of the shape
+        private static void CentreOn(Vector2 centre, ref PixelImage pixels, ref Rect rect)
+        {
+            float scaleX = pixels.width / rect.width, scaleY = pixels.height / rect.height;
+            (int from, int size) Around(float middle, int length)
+            {
+                int start = Mathf.FloorToInt(middle - Mathf.Max(middle, length - middle) + 0.01f);
+                return (start, Mathf.RoundToInt(2f * (middle - start)));
+            }
+            var (left, width) = Around((centre.x - rect.x) * scaleX, pixels.width);
+            var (top, height) = Around((centre.y - rect.y) * scaleY, pixels.height);
+            pixels = pixels.OnCanvas(-left, -top, width, height);
+            rect = new Rect(rect.x + left / scaleX, rect.y + top / scaleY, width / scaleX, height / scaleY);
+        }
+
+        private static void SetUpFill(Image image, object fill, Rect rect)
+        {
+            var box = ReadRect(fill, "box");
+            image.type = Image.Type.Filled;
+            float start = 0f, end = 1f;
+            switch (J.Str(fill, "from"))
+            {
+                case "right":
+                    (image.fillMethod, image.fillOrigin) = (Image.FillMethod.Horizontal, (int)Image.OriginHorizontal.Right);
+                    (start, end) = ((rect.xMax - box.xMax) / rect.width, (rect.xMax - box.xMin) / rect.width);
+                    break;
+                case "top":
+                    (image.fillMethod, image.fillOrigin) = (Image.FillMethod.Vertical, (int)Image.OriginVertical.Top);
+                    (start, end) = ((box.yMin - rect.yMin) / rect.height, (box.yMax - rect.yMin) / rect.height);
+                    break;
+                case "bottom":
+                    (image.fillMethod, image.fillOrigin) = (Image.FillMethod.Vertical, (int)Image.OriginVertical.Bottom);
+                    (start, end) = ((rect.yMax - box.yMax) / rect.height, (rect.yMax - box.yMin) / rect.height);
+                    break;
+                case "radial":
+                    (image.fillMethod, image.fillOrigin, image.fillClockwise) = (Image.FillMethod.Radial360, (int)Image.Origin360.Top, true);
+                    break;
+                default:
+                    (image.fillMethod, image.fillOrigin) = (Image.FillMethod.Horizontal, (int)Image.OriginHorizontal.Left);
+                    (start, end) = ((box.xMin - rect.xMin) / rect.width, (box.xMax - rect.xMin) / rect.width);
+                    break;
+            }
+            image.gameObject.AddComponent<AffinityFill>().SetShape(Mathf.Clamp01(start), Mathf.Clamp01(end), J.Num(fill, "value", 1f));
         }
 
         // ------------------------------------------------------------------ atlases
@@ -382,7 +529,7 @@ namespace AffinityUIExporter.Editor
                     pending.pixelsPerUnit, 0, SpriteMeshType.FullRect, pending.border);
                 sprite.name = pending.name;
                 _ctx.AddObjectToAsset(Unique("bake-sprite-" + pending.id), sprite);
-                pending.image.sprite = sprite;
+                pending.assign(sprite);
             }
             _sprites.Clear();
         }
@@ -519,6 +666,7 @@ namespace AffinityUIExporter.Editor
             var rt = CreateRect(J.Str(e, "name", "Text"), parent, rect, parentRect, Anchor.Read(e));
             var tmp = rt.gameObject.AddComponent<TextMeshProUGUI>();
             if (font != null) tmp.font = font;
+            _graphics[J.Str(e, "id") ?? ""] = (tmp, rect);
 
             float baseSize = J.Num(first, "size", 36f);
             float tracking = J.Num(first, "tracking", 0f);

@@ -15,6 +15,7 @@ The spark behind the title is an Add layer over a bright area, one of the known 
 - **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
+- **Buttons and bars** come out working when the designer tags them, with hover, pressed and disabled looks from the design (since 1.1).
 - **Small textures**: the sprites of a screen share a compressed atlas, uniform middles are 9-sliced, and glows and gradients are stored smaller.
 - **Hierarchy and positions** follow the document. Every element carries a stable id (`AffinityNode.id`) that survives re-exports.
 - **Linear projects in URP** blend UI like Affinity does (in sRGB) with the included renderer feature.
@@ -33,7 +34,7 @@ You need Affinity 3.3 or newer and Unity 6 (6000.0 or newer).
 **1. Affinity**
 1. Create the folder `AffinityExport` on your desktop. In **Settings → Scripting** turn on **Enable Affinity Scripting** and add this
    folder to the list under **File System access**.
-2. Download [`export-to-unity.afscript`](affinity/exporter/export-to-unity.afscript) (the arrow at the top right of that page). Open
+2. Download `export-to-unity.afscript` from the [latest release](https://github.com/matbcontrol/affinity-ui-exporter/releases/latest). Open
    **Window → Scripting → Scripts Library**, click the list icon of a category, for example **Default**, and choose **Import Script...**
 3. Open your design and click **Unity UI Exporter** in the Scripts Library. The first time Affinity asks whether you trust the
    script: **Trust & Run**.
@@ -42,7 +43,7 @@ You need Affinity 3.3 or newer and Unity 6 (6000.0 or newer).
 1. **Window → Package Manager → + → Install package from git URL**:
 
    ```
-   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.0.0
    ```
 2. If the project has no TextMesh Pro resources yet: **Window → TextMeshPro → Import TMP Essential Resources**.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the folder that Affinity exported.
@@ -130,6 +131,9 @@ also switched off and on again during the export. Each such change is a step in 
 | `[stretch]`, `[stretch:x]`, `[stretch:y]` | keeps its margins to both sides and changes its size with the parent |
 | `[9slice:24]`, `[9slice:24,16]`, `[9slice:8,16,24,16]` | own sprite with these borders, in document pixels from the edges of the shape (all sides; horizontal and vertical; left, top, right, bottom) |
 | `[9slice]`, `[9slice:off]` | own sprite with borders found automatically; own sprite that is never sliced |
+| `[button]` | on a group or a single layer: a button, see [Buttons and bars](#buttons-and-bars) (since 1.1) |
+| `[normal]`, `[hover]`, `[pressed]`, `[selected]`, `[disabled]` | on layers directly inside a `[button]` group: its states |
+| `[fill:left]`, `[fill:right]`, `[fill:top]`, `[fill:bottom]`, `[fill:radial]` | a bar that grows from this side, or a timer that turns clockwise from the top; `[fill:left,70%]` sets the first value (since 1.1) |
 
 Automatic rules:
 - the painted scene behind the UI is a mock-up and not exported: full-screen pictures and effects (fog, light, darkening)
@@ -144,6 +148,29 @@ Automatic rules:
   so they light up whatever the game draws there. To move a layer and its glow together, group it in Affinity and tag the
   group `[split]`. Outer glows and shadows with other blend modes, and those of live text, get the colour they have over the
   design.
+
+### Buttons and bars
+
+New in 1.1, both the script and the package.
+
+**Buttons.** Tag a group `[button]` and the prefab gets a Unity `Button` that reacts to the shape of its background, without the
+shadow. Put other looks next to the background, in layers tagged `[hover]`, `[pressed]`, `[selected]` or `[disabled]`. They can stay
+hidden in the design. Unity swaps the sprite of the background for them, and the label stays above:
+- a layer that covers most of the background replaces it, like a darker or lower version for `[pressed]`;
+- a smaller one, like a light for `[hover]`, is drawn together with the background.
+
+The background is the lowest layer of the group; tag another one `[normal]` to choose it. Without states the button has Unity's
+colour tint. The scene needs an **EventSystem**, as for every uGUI button.
+
+**Bars and timers.** Tag the layer that shows the value, for example `HP [fill:left]` or `Cooldown [fill:radial]`, and draw it full.
+When the design should show a half empty bar, hide the full layer, and tag the one you see `[mock]`. In code set the value from 0 to 1:
+
+```csharp
+hpBar.GetComponent<AffinityFill>().value = hp / maxHp;
+```
+
+`AffinityFill` sits next to a filled `Image`. It counts from the edges of the shape, so a glow around the bar does not shift the value.
+It can be animated, too.
 
 ### Screens of other sizes and proportions
 
@@ -186,7 +213,8 @@ in the `.affui` import settings (**Slice Uniform Sprites**).
 Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included).
 
 1. Install the package: **Window → Package Manager → + → Install package from git URL** with
-   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter`
+   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.0.0`
+   (the version of the exporter you use; without `#v...` you get the newest, unreleased state)
    (or **Install package from disk** and pick `package.json`).
 2. Import TextMesh Pro's essential resources if the project has not done it yet.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the export folder. It is copied to
@@ -209,10 +237,11 @@ Every import of a `.affui` updates `<Screen>.prefab` in place, matching objects 
 exporter keeps in each Affinity layer):
 
 - **Updated from the design:** object names, order and parents, `RectTransform` layout, and the `Image`,
-  `TextMeshProUGUI`, `CanvasGroup`, `AffinityCover` and `AffinityTextGradient` components. New layers are added; removed layers are deleted with everything
-  under them.
+  `TextMeshProUGUI`, `CanvasGroup`, `AffinityCover`, `AffinityTextGradient` and `AffinityFill` components, and the target and the sprites of a
+  `Button`. New layers are added; removed layers are deleted with everything under them.
 - **Kept:** everything in Prefab Variants (property overrides, added components and children, active state), and
-  components or children added to the base prefab itself.
+  components or children added to the base prefab itself. Listeners, colours, navigation and **Interactable** of a `Button` are yours
+  in both.
 
 Overrides survive renamed, reordered and regrouped layers because ids do not change. Copying a layer in Affinity
 gives the copy a new id on the next export. The package tests check this with a variant and a modified re-export.
@@ -290,7 +319,7 @@ projects the feature does nothing.
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
 - Tested on Windows only. Please tell how it works on macOS.
 
-Planned: symbols as nested prefabs, live vector shapes.
+Planned: nested prefabs for repeated groups.
 
 ## Contributing
 

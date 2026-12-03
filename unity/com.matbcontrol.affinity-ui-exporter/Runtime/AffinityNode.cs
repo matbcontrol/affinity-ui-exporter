@@ -10,5 +10,8 @@ namespace AffinityUIExporter
         public string id;
         public string kind;
         [TextArea] public string source;
+
+        /// <summary>The Button on this object comes from a [button] tag in the design.</summary>
+        [HideInInspector] public bool button;
     }
 }

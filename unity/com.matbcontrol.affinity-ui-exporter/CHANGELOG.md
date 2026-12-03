@@ -2,6 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+
+- `[button]`: groups and layers become Unity buttons. `[hover]`, `[pressed]`, `[selected]` and `[disabled]` layers, also hidden ones, are
+  their states.
+- `[fill:left]`, `[fill:right]`, `[fill:top]`, `[fill:bottom]` and `[fill:radial]`: bars and timers with one value from 0 to 1
+  (`AffinityFill`).
+
 ## [1.0.0] - 2026-12-03
 
 First public version.
