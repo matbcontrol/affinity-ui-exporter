@@ -1,7 +1,7 @@
 {
   "name": "com.matbcontrol.affinity-ui-exporter",
   "displayName": "Unity UI Exporter for Affinity",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "unity": "6000.0",
   "description": "Imports UI screens exported from Affinity by Canva (layout JSON + sprites baked by Affinity) as uGUI prefabs with live TextMeshPro text. Includes a URP renderer feature that blends UI in gamma space like Affinity in Linear projects.",
   "keywords": [
@@ -31,7 +31,7 @@
   "samples": [
     {
       "displayName": "Demo Screens",
-      "description": "Export of the demo document made by affinity/samples/create-demo-screen.js: two artboards (a screen and a popup) with live text, baked decoration, Add / Multiply / Overlay blends, bold and italic runs, groups, an artboard fill and a mock-up reference.",
+      "description": "Export of the demo document made by affinity/samples/create-demo-screen.js: two artboards (a screen and a popup) with live text, baked decoration, blend modes, anchors, a button with states, a bar, a timer and nested prefabs.",
       "path": "Samples~/Demo"
     }
   ]

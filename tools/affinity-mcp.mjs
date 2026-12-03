@@ -60,7 +60,7 @@ class SseMcpClient {
         this.serverInfo = await this.request('initialize', {
           protocolVersion,
           capabilities: {},
-          clientInfo: { name: 'affinity-unity-exporter', version: '1.0.0' },
+          clientInfo: { name: 'affinity-unity-exporter', version: '1.1.0' },
         });
         lastError = null;
         break;

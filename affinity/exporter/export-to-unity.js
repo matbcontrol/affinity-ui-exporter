@@ -1,7 +1,7 @@
-// Unity UI Exporter for Affinity 1.0.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
+// Unity UI Exporter for Affinity 1.1.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
 // https://github.com/matbcontrol/affinity-ui-exporter (MIT)
 //
-// Runs inside Affinity 3.3+ on the current document: from the Scripts panel (shows a settings dialog, remembers the
+// Runs inside Affinity 3.3+ on the current document: from the Scripts Library (shows a settings dialog, remembers the
 // settings in the document), or through Affinity's MCP server (tools/affinity-mcp.mjs run ... --set key=value).
 //
 // Output: <export folder>/<name>/, for each screen (every visible artboard, or the whole spread without artboards):
@@ -54,12 +54,12 @@ const StoryNative = require('affinity:story');
 const FontsNative = require('affinity:fonts');
 
 const CONFIG = {
-  dialog: true, // ask for the settings below in a dialog (Scripts panel); runs through MCP pass dialog: false
+  dialog: true, // ask for the settings below in a dialog (Scripts Library); runs through MCP pass dialog: false
   documentTitle: null, // null = current document; otherwise the title of an open document
   exportName: null, // export folder name, and the screen name when the document has no artboards; null = document title
   artboards: null, // null = every visible artboard is a screen; or a list of artboard names to export
   outputFolder: null, // where export folders are written; null = <Desktop>/AffinityExport. A folder inside a Unity
-                      // project's Assets imports by itself. From the Scripts panel the folder must be listed in
+                      // project's Assets imports by itself. From the Scripts Library the folder must be listed in
                       // Settings > Scripting > File System access; through MCP only the Desktop is writable.
   bakeScale: 1, // sprite pixels per document pixel: 1; 2 = @2x sprites; 0.5 for a 4K design of a 1080p game (layout stays in document pixels)
   writeIds: true,
@@ -1912,7 +1912,7 @@ function writeScreen(doc, dir, name) {
   const bundle = {
     format: 'affui',
     version: 1,
-    generator: 'Unity UI Exporter for Affinity 1.0.0',
+    generator: 'Unity UI Exporter for Affinity 1.1.0',
     exportedAt: new Date().toISOString(),
     source: { title: doc.title, path: doc.path, artboard: screen.artboard ? cleanName(screen.artboard) : null },
     screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale, fill: screen.fill },
