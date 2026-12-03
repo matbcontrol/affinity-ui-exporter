@@ -31,9 +31,8 @@
 
 **1. Affinity**
 1. Создайте на рабочем столе папку `AffinityExport`. В **Settings → Scripting** включите **Enable Affinity Scripting** и добавьте эту папку в список **File System access**.
-2. Откройте [`export-to-unity.js`](affinity/exporter/export-to-unity.js) в текстовом редакторе и скопируйте всё содержимое. В **Window → Scripting → Script Editor** нажмите **New Script**, вставьте текст и сохраните через **Save as...**
-3. Разрешите скрипту записывать файлы: **Edit Script**, шестерёнка рядом с **Run**, **File System**.
-4. Откройте макет и запустите скрипт из **Window → Scripting → Scripts Library**.
+2. Скачайте [`export-to-unity.afscript`](affinity/exporter/export-to-unity.afscript) (стрелка справа вверху на той странице). Откройте **Window → Scripting → Scripts Library**, нажмите значок списка у категории, например **Default**, и выберите **Import Script...**
+3. Откройте макет и нажмите **Unity UI Exporter** в Scripts Library. В первый раз Affinity спросит, доверяете ли вы скрипту: **Trust & Run**.
 
 **2. Unity**
 1. **Window → Package Manager → + → Install package from git URL**:
@@ -60,7 +59,7 @@
 
 Экспортёр — один файл, `affinity/exporter/export-to-unity.js`.
 
-**Из библиотеки скриптов Affinity** (для дизайнеров): один раз настройте, как в [быстром старте](#быстрый-старт). В релизах есть и `export-to-unity.afscript`: его принимает пункт **Import Script...** в меню категории в Scripts Library. При первом запуске Affinity спросит, доверяете ли вы импортированному скрипту.
+**Из библиотеки скриптов Affinity** (для дизайнеров): один раз импортируйте `export-to-unity.afscript`, как в [быстром старте](#быстрый-старт). В нём тот же скрипт, что в `export-to-unity.js`, и разрешение записывать файлы. Если хотите сначала посмотреть, что запускаете, вставьте файл `.js`: **Window → Scripting → Script Editor**, **New Script**, под шестерёнкой рядом с **Run** включите **File System**, затем **Save As...**
 
 Дальше открыть документ и запустить скрипт. Диалог спросит папку экспорта, имя, артборды, масштаб спрайтов и опции; выбор запоминается в документе (сохраните его, чтобы выбор остался). По окончании показывается итог.
 
@@ -70,7 +69,7 @@
 node tools/affinity-mcp.mjs save affinity/exporter/export-to-unity.js "Unity UI Exporter" "Exports screens for Unity"
 ```
 
-Affinity не перезаписывает скрипты в библиотеке: для обновления сначала удалите старую запись в Scripts Library.
+Affinity не перезаписывает скрипт в библиотеке, а добавляет второй с тем же именем. Для обновления сначала удалите старую запись: правая кнопка, **Delete Script...**
 
 **Из терминала через MCP-сервер Affinity** (автоматизация): включить **Settings → Model Context Protocol → Enable Affinity MCP** и **Access files on your Desktop**, открыть документ и выполнить:
 

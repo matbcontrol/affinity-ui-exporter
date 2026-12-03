@@ -33,10 +33,10 @@ You need Affinity 3.3 or newer and Unity 6 (6000.0 or newer).
 **1. Affinity**
 1. Create the folder `AffinityExport` on your desktop. In **Settings → Scripting** turn on **Enable Affinity Scripting** and add this
    folder to the list under **File System access**.
-2. Open [`export-to-unity.js`](affinity/exporter/export-to-unity.js) in a text editor and copy all of it. In **Window → Scripting →
-   Script Editor** choose **New Script**, paste it, and save it with **Save as...**
-3. Allow the script to write files: **Edit Script**, the gear next to **Run**, **File System**.
-4. Open your design and run the script from **Window → Scripting → Scripts Library**.
+2. Download [`export-to-unity.afscript`](affinity/exporter/export-to-unity.afscript) (the arrow at the top right of that page). Open
+   **Window → Scripting → Scripts Library**, click the list icon of a category, for example **Default**, and choose **Import Script...**
+3. Open your design and click **Unity UI Exporter** in the Scripts Library. The first time Affinity asks whether you trust the
+   script: **Trust & Run**.
 
 **2. Unity**
 1. **Window → Package Manager → + → Install package from git URL**:
@@ -69,9 +69,9 @@ Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 The exporter is a single script, `affinity/exporter/export-to-unity.js`.
 
-**From Affinity's Scripts Library** (for designers): set it up once as in the [quick start](#quick-start). Releases also contain
-`export-to-unity.afscript`, which the menu of a category in the Scripts Library takes with **Import Script...**. Affinity asks once
-whether you trust an imported script.
+**From Affinity's Scripts Library** (for designers): import `export-to-unity.afscript` once as in the [quick start](#quick-start). It
+contains the script from `export-to-unity.js` and the permission to write files. To see what you run first, paste the `.js` file
+instead: **Window → Scripting → Script Editor**, **New Script**, turn on **File System** under the gear next to **Run**, **Save As...**
 
 Then open the document and run the script. A dialog asks for the export folder, the name, the artboards, the sprite scale
 and the options; the choice is remembered in the document (save it to keep it). A summary is shown when the export is done.
@@ -82,7 +82,8 @@ With Affinity's MCP server enabled, a command adds the script to the library, wi
 node tools/affinity-mcp.mjs save affinity/exporter/export-to-unity.js "Unity UI Exporter" "Exports screens for Unity"
 ```
 
-Affinity does not overwrite a library script: to update it, delete the old entry in the Scripts Library first.
+Affinity does not overwrite a script in the library, it adds a second one with the same name. To update, delete the old entry first:
+right click, **Delete Script...**
 
 **From a terminal through Affinity's MCP server** (automation): enable **Settings → Model Context Protocol → Enable
 Affinity MCP** and **Access files on your Desktop**, open the document, then:
