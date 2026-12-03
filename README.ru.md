@@ -2,6 +2,16 @@
 
 Переносит экраны интерфейса из [Affinity by Canva](https://www.affinity.studio/) в Unity (uGUI) так, чтобы они выглядели как в Affinity:
 
+| Affinity | Unity |
+|---|---|
+| ![Демо-экран в Affinity](docs/images/demo-affinity.png) | ![Тот же экран как префаб Unity](docs/images/demo-unity.png) |
+
+Тот же префаб на экранах других пропорций:
+
+![На телефоне, 2340×1080](docs/images/demo-unity-phone.png) ![На планшете, 1440×1080](docs/images/demo-unity-tablet.png)
+
+Искра за заголовком — слой Add поверх яркого места, одно из известных [ограничений](#ограничения).
+
 - **текст остаётся живым** (`TextMeshProUGUI`): контент, шрифт, размер, цвета фрагментов, трекинг, выравнивание, отступы абзацев, тень, свечение, обводка и линейные градиенты;
 - **декор запекается рендером самой Affinity**: рамки, орнаменты, свечения, рисованные текстуры и всё с особыми режимами наложения. Запекание идёт при каждом экспорте из векторного исходника в выбранном масштабе;
 - **экраны подстраиваются под другие разрешения**: элементы привязываются к краям, углам или центру экрана по своему месту в макете (или по тегам в именах слоёв), а фон закрывает экран целиком;
@@ -11,51 +21,60 @@
 
 [English version](README.md)
 
-> **Статус: 0.1, экспериментальная версия.** Проверено на Affinity 3.3.3 под Windows и Unity 6000.0 и 6000.3 (встроенный пайплайн и URP 17). Формат `.affui` ещё может меняться. См. [Ограничения](#ограничения).
+> **Статус: 1.0.** Проверено на Affinity 3.3.3 под Windows и Unity 6000.0 и 6000.3 (встроенный пайплайн и URP 17). На macOS ещё никто не пробовал, а из сборок запускалась только Windows: для Android и WebGL проверены только форматы текстур.
 
 Проект не связан с Canva. Affinity — товарный знак Canva.
 
+## Быстрый старт
+
+Нужны Affinity 3.3 или новее и Unity 6 (6000.0 или новее).
+
+**1. Affinity**
+1. Создайте на рабочем столе папку `AffinityExport`. В **Settings → Scripting** включите **Enable Affinity Scripting** и добавьте эту папку в список **File System access**.
+2. Откройте [`export-to-unity.js`](affinity/exporter/export-to-unity.js) в текстовом редакторе и скопируйте всё содержимое. В **Window → Scripting → Script Editor** нажмите **New Script**, вставьте текст и сохраните через **Save as...**
+3. Разрешите скрипту записывать файлы: **Edit Script**, шестерёнка рядом с **Run**, **File System**.
+4. Откройте макет и запустите скрипт из **Window → Scripting → Scripts Library**.
+
+**2. Unity**
+1. **Window → Package Manager → + → Install package from git URL**:
+
+   ```
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter
+   ```
+2. Если в проекте ещё нет ресурсов TextMesh Pro: **Window → TextMeshPro → Import TMP Essential Resources**.
+3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выберите папку, которую экспортировала Affinity.
+4. Выделите в проекте файлы шрифтов макета и выберите **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**.
+5. Перетащите новый `<Экран>.prefab` под Canvas. Рекомендуемые настройки Canvas — в разделе [Импорт в Unity](#импорт-в-unity).
+
+Посмотреть результат без Affinity можно на сэмпле **Demo Screens** в Package Manager.
+
 ## Как это работает
 
-1. Скрипт внутри Affinity (JavaScript SDK, Affinity 3.3+) обходит слои, оставляет текст живым, остальное собирает в «прогоны» по порядку слоёв и просит Affinity отрендерить каждый в PNG. Рядом пишется `.affui` (раскладка в JSON), а в каждый экспортированный слой записывается тег `unity.id`.
+1. Скрипт внутри Affinity (JavaScript SDK) обходит слои, оставляет текст живым, остальное собирает в «прогоны» по порядку слоёв и просит Affinity отрендерить каждый в PNG. Рядом пишется `.affui` (раскладка в JSON), а в каждый экспортированный слой записывается тег `unity.id`.
 2. Пакет для Unity импортирует `.affui` как префаб (ScriptedImporter): `Image` для запечённых прогонов, `TextMeshProUGUI` для текста, `RectTransform` по раскладке документа.
 3. Рядом с каждым `.affui` лежит обычный `<Экран>.prefab`, который синхронизируется с макетом: объекты сопоставляются по id, поэтому повторный экспорт обновляет позиции, спрайты и тексты, а работа программистов в **Prefab Variant** остаётся на месте, даже если дизайнер переименовал, переставил или перегруппировал слои.
 
 Подробности и формат файла: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (на английском).
 
-## Состав
-
-| Путь | Что это |
-|---|---|
-| `affinity/exporter/export-to-unity.js` | экспортёр, запускается внутри Affinity 3.3+ |
-| `affinity/samples/create-demo-screen.js` | создаёт демо-документ для сэмпла пакета и тестов |
-| `unity/com.matbcontrol.affinity-ui-exporter/` | пакет для Unity (UPM): импортёр `.affui`, шейдеры, инструменты шрифтов, фича для URP, сэмпл «Demo Screens» и EditMode-тесты |
-| `unity/harness/` | batchmode-харнесс: импорт бандла и рендер префаба в PNG |
-| `tools/affinity-mcp.mjs` | клиент MCP-сервера Affinity, запускает скрипты Affinity из терминала |
-| `tools/png-*.mjs` | проверка PNG и сравнение рендеров |
-| `tools/test-anchors.mjs` | тесты правил привязки в экспортёре |
-
 ## Экспорт из Affinity
 
 Экспортёр — один файл, `affinity/exporter/export-to-unity.js`.
 
-**Из панели Scripts в Affinity** (для дизайнеров), один раз:
-1. В **Settings → Scripting** включить **Enable Affinity Scripting** и добавить папку экспорта (по умолчанию `Рабочий стол/AffinityExport`, её нужно создать заранее) в список **File System access**.
-2. Добавить скрипт в библиотеку. Самому скрипту нужно разрешение **File System**: **Edit Script**, шестерёнка рядом с **Run** (у скриптов, добавленных через MCP, оно уже включено).
+**Из библиотеки скриптов Affinity** (для дизайнеров): один раз настройте, как в [быстром старте](#быстрый-старт). В релизах есть и `export-to-unity.afscript`: его принимает пункт **Import Script...** в меню категории в Scripts Library. При первом запуске Affinity спросит, доверяете ли вы импортированному скрипту.
 
 Дальше открыть документ и запустить скрипт. Диалог спросит папку экспорта, имя, артборды, масштаб спрайтов и опции; выбор запоминается в документе (сохраните его, чтобы выбор остался). По окончании показывается итог.
 
-Добавить скрипт в библиотеку можно в панели Scripts или, при включённом MCP-сервере Affinity, командой:
+Если включён MCP-сервер Affinity, скрипт добавляет в библиотеку команда, сразу с разрешением записывать файлы:
 
-```powershell
+```
 node tools/affinity-mcp.mjs save affinity/exporter/export-to-unity.js "Unity UI Exporter" "Exports screens for Unity"
 ```
 
-Affinity не перезаписывает скрипты в библиотеке: для обновления сначала удалите старую запись в панели Scripts.
+Affinity не перезаписывает скрипты в библиотеке: для обновления сначала удалите старую запись в Scripts Library.
 
 **Из терминала через MCP-сервер Affinity** (автоматизация): включить **Settings → Model Context Protocol → Enable Affinity MCP** и **Access files on your Desktop**, открыть документ и выполнить:
 
-```powershell
+```
 node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set exportName=Menu --set bakeScale=2
 ```
 
@@ -194,47 +213,13 @@ Affinity смешивает слои в sRGB. В Linear-проекте Unity с�
 - Разные семейства шрифтов внутри одного текстового слоя рисуются шрифтом первого фрагмента (веса и курсив одного семейства работают).
 - Текст в рамке: первая базовая линия ставится на высоте заглавной буквы от верха рамки. Это замерено на одном документе; настройку рамки «первая базовая линия» SDK не отдаёт.
 - Gamma-UI в URP: Screen и Multiply прямо над 3D-сценой (без UI-фона под ними) приближённые; HDR-значения сцены под UI обрезаются до 1; сторонние UI-шейдеры в буфере смешиваются линейно.
-- Проверено только под Windows.
+- Проверено только под Windows. Расскажите, как это работает на macOS.
 
-В планах: символы как вложенные префабы, живые векторы, macOS.
+В планах: символы как вложенные префабы, живые векторы.
 
-## Тесты
+## Участие в разработке
 
-В пакете есть EditMode-тесты: они импортируют сэмпл Demo Screens и сверяют каждый префаб с его `.affui`. Чтобы их запустить, добавьте пакет в `testables` в `Packages/manifest.json` проекта:
-
-```json
-"testables": [ "com.matbcontrol.affinity-ui-exporter" ]
-```
-
-и откройте **Window → General → Test Runner → EditMode**, либо из терминала:
-
-```powershell
-& "<Unity>EditorUnity.exe" -batchmode -projectPath <project> -runTests -testPlatform EditMode -testResults results.xml
-```
-
-В проекте должны быть TMP Essential Resources (для запасного шрифта).
-
-У правил привязки в экспортёре свои тесты, им не нужны ни Affinity, ни Unity:
-
-```powershell
-node tools/test-anchors.mjs
-```
-
-## Проверка в batchmode (визуальное сравнение)
-
-```powershell
-& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Setup -logFile setup.log
-```
-
-```powershell
-& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Run -affuiBundle <bundle-folder> -affuiOut <out-dir> -affuiFonts Assets/Fonts [-affuiLinear] [-affuiUrp off|gamma] [-affuiSizes 2340x1080,1440x1080] -logFile run.log
-```
-
-```powershell
-node tools/png-compare.mjs <bundle>\<Screen>_assets~\_preview.png <out-dir>\<Screen>_with_mock.png out\cmp 0.25
-```
-
-Файлы харнесса кладутся в `Assets/Editor/` тестового проекта; `AffuiUrpHarness.cs` требует URP в этом проекте.
+Полезнее всего сообщения об экранах, которые в Unity выглядят иначе. Как устроен репозиторий, как запускать тесты и сравнивать экран с рендером самой Affinity, описано в [CONTRIBUTING.md](CONTRIBUTING.md) (на английском).
 
 ## Лицензия
 

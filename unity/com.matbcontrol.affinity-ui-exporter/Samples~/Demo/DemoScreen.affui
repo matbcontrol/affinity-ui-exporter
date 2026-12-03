@@ -1,8 +1,8 @@
 {
  "format": "affui",
  "version": 1,
- "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-03T07:54:05.051Z",
+ "generator": "Unity UI Exporter for Affinity 1.0.0",
+ "exportedAt": "2026-12-03T08:45:21.265Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -49,7 +49,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "uba73c8b605d1",
+   "id": "u81529069ddc6",
    "name": "Background",
    "rect": {
     "x": 0,
@@ -72,7 +72,7 @@
   },
   {
    "kind": "bake",
-   "id": "uc27656b0c46a",
+   "id": "uf27296f50ec1",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -98,7 +98,7 @@
   },
   {
    "kind": "bake",
-   "id": "u0897e81dbc74",
+   "id": "uc9abcc6a9a39",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -120,7 +120,7 @@
   },
   {
    "kind": "text",
-   "id": "u35d63702ec8d",
+   "id": "u6615ca6bd7d5",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -176,7 +176,7 @@
   },
   {
    "kind": "bake",
-   "id": "uef47ca6c6885",
+   "id": "u27ef912c1644",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -198,7 +198,7 @@
   },
   {
    "kind": "text",
-   "id": "ud7c274a0361d",
+   "id": "u5761f0cd657d",
    "name": "Subtitle",
    "rect": {
     "x": 768.662109375,
@@ -275,7 +275,7 @@
   },
   {
    "kind": "text",
-   "id": "u8622e4cfd9b5",
+   "id": "u248f822dae89",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -344,13 +344,13 @@
   },
   {
    "kind": "group",
-   "id": "u369090d2eaf5",
+   "id": "uee6d00c8b6b2",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u3f239dc6ea18",
+     "id": "u49485a23aae8",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -368,7 +368,7 @@
     },
     {
      "kind": "text",
-     "id": "u167229865626",
+     "id": "ue89272162bbe",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -430,7 +430,7 @@
   },
   {
    "kind": "bake",
-   "id": "u5e2a643ce50b-glow",
+   "id": "uaab310d332b9-glow",
    "name": "Badge glow",
    "rect": {
     "x": 1316,
@@ -453,7 +453,7 @@
   },
   {
    "kind": "bake",
-   "id": "u5e2a643ce50b",
+   "id": "uaab310d332b9",
    "name": "Badge",
    "rect": {
     "x": 1340,
@@ -475,12 +475,12 @@
   },
   {
    "kind": "bake",
-   "id": "ubc3d440ed8ea",
+   "id": "u8ae78025d891",
    "name": "Footer + Corner right",
    "rect": {
-    "x": 1671.082,
+    "x": 1645.195,
     "y": 970,
-    "w": 288.918,
+    "w": 314.805,
     "h": 150
    },
    "image": "009_Footer_Corner_right.png",
@@ -498,7 +498,7 @@
   },
   {
    "kind": "bake",
-   "id": "uaffd339636d8",
+   "id": "u0f9ca2bb8c96",
    "name": "Corner left",
    "rect": {
     "x": -40,
@@ -520,7 +520,7 @@
   },
   {
    "kind": "bake",
-   "id": "udb5f8e84679a",
+   "id": "u8d121c1cd804",
    "name": "Bottom bar",
    "rect": {
     "x": 154,
@@ -542,13 +542,13 @@
   },
   {
    "kind": "group",
-   "id": "u918e285a714f",
+   "id": "u011d58a8440a",
    "name": "Slots",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u52475d65faef",
+     "id": "ue74b3d4404e1",
      "name": "Slot 1",
      "rect": {
       "x": 170,
@@ -566,7 +566,7 @@
     },
     {
      "kind": "bake",
-     "id": "u03e2c956e09e",
+     "id": "u9535f6ed2a2c",
      "name": "Slot 2",
      "rect": {
       "x": 254,
@@ -584,7 +584,7 @@
     },
     {
      "kind": "bake",
-     "id": "u9f77e0f8d37c",
+     "id": "ucc4a72e6d418",
      "name": "Slot 3",
      "rect": {
       "x": 338,
@@ -614,19 +614,19 @@
   },
   {
    "kind": "group",
-   "id": "uf998af6bfdd5",
+   "id": "u1d378c0a9003",
    "name": "HUD",
    "opacity": 1,
    "children": [
     {
      "kind": "group",
-     "id": "u7a31eefc8494",
+     "id": "u990c2c28961e",
      "name": "Coins",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "uea4cd829e4a5",
+       "id": "u63f2d4d9a949",
        "name": "Coins background + Coin",
        "rect": {
         "x": 40,
@@ -645,7 +645,7 @@
       },
       {
        "kind": "text",
-       "id": "u1d72c627812e",
+       "id": "u08669385f6c1",
        "name": "Coins amount",
        "rect": {
         "x": 114.7724609375,
@@ -730,7 +730,7 @@
     },
     {
      "kind": "bake",
-     "id": "u1b805f0fb451",
+     "id": "u538cab5a4623",
      "name": "Menu button",
      "rect": {
       "x": 1816,

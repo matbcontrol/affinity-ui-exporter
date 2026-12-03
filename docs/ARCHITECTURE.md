@@ -140,7 +140,7 @@ spread), Y down. Element ids are unique across all screens of a document. Colour
 {
   "format": "affui",
   "version": 1,
-  "generator": "Unity UI Exporter for Affinity 0.1.0",
+  "generator": "Unity UI Exporter for Affinity 1.0.0",
   "exportedAt": "2026-12-01T22:40:00.000Z",
   "source": { "title": "Screens", "path": "C:/.../Screens.af", "artboard": "Main menu" },   // artboard: null without artboards
   "screen": { "name": "Main_menu", "width": 3840, "height": 2160, "bakeScale": 1,

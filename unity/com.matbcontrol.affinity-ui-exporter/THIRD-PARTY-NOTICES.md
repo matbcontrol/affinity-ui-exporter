@@ -11,5 +11,6 @@ TextMesh Pro / uGUI copyright © Unity Technologies ApS. Licensed under the Unit
 Unity-dependent projects: https://unity.com/legal/licenses/unity-companion-license
 
 Changes: the shader is renamed to "Affinity UI Exporter/TMP SDF", declares the material properties it uses inline
-instead of including `TMPro_Properties.cginc`, and re-encodes its input colours to sRGB when the global
-`_AffinityUIGamma` is 1 (set by `AffinityGammaUIFeature`).
+instead of including `TMPro_Properties.cginc`, re-encodes its input colours to sRGB when the global
+`_AffinityUIGamma` is 1 (set by `AffinityGammaUIFeature`), and can colour the letters with a gradient from a ramp texture (keyword
+`AFFINITY_GRADIENT`, set up by `AffinityTextGradient`).
