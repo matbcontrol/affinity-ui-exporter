@@ -24,6 +24,7 @@ namespace AffinityUIExporter.Editor.Tests
         private string _affuiPath;
         private string _variantPath;
         private readonly Dictionary<string, string> _ids = new Dictionary<string, string>(); // element name -> id
+        private readonly HashSet<string> _hidden = new HashSet<string>(); // ids of layers that are hidden in the design
 
         private static readonly Color ProgrammerColour = new Color(0.1f, 0.9f, 0.3f, 1f);
         private const float ProgrammerFontSize = 51f;
@@ -35,7 +36,11 @@ namespace AffinityUIExporter.Editor.Tests
             string last = AffuiMenu.CopyBundle(Path.GetFullPath(SampleFolder), TestRoot);
             _affuiPath = Path.Combine(Path.GetDirectoryName(last), "DemoScreen.affui").Replace('\\', '/');
             var json = (Dictionary<string, object>)MiniJson.Parse(File.ReadAllText(_affuiPath));
-            foreach (var e in Elements(J.Arr(json, "root"))) _ids[J.Str(e, "name")] = J.Str(e, "id");
+            foreach (var e in Elements(J.Arr(json, "root")))
+            {
+                _ids[J.Str(e, "name")] = J.Str(e, "id");
+                if (J.Bool(e, "hidden")) _hidden.Add(J.Str(e, "id"));
+            }
 
             // ---- programmer: a variant with typical changes
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffuiPrefabSync.PrefabPathFor(_affuiPath));
@@ -148,7 +153,7 @@ namespace AffinityUIExporter.Editor.Tests
                 var image = node.GetComponent<Image>();
                 if (image != null && node.id != _ids["Panel shade"]) Assert.That(image.raycastTarget, Is.EqualTo(clickable.Contains(image)), node.name);
                 if (node.GetComponent<LayoutElement>() != null) Assert.Fail($"The added component moved to {node.name}");
-                Assert.That(node.gameObject.activeSelf, Is.True, node.name);
+                Assert.That(node.gameObject.activeSelf, Is.EqualTo(!_hidden.Contains(node.id)), node.name);
             }
         }
 

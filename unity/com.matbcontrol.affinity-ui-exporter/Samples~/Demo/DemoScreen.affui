@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 1.0.0",
- "exportedAt": "2026-12-03T18:05:04.093Z",
+ "exportedAt": "2026-12-03T18:43:06.674Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -45,7 +45,7 @@
   {
    "ps": "Roboto-Bold",
    "family": "Roboto",
-   "live": 4,
+   "live": 7,
    "baked": 1,
    "installed": true
   },
@@ -60,7 +60,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "ue172c2ac0194",
+   "id": "ud40ea9c7484f",
    "name": "Background",
    "rect": {
     "x": 0,
@@ -83,7 +83,7 @@
   },
   {
    "kind": "bake",
-   "id": "u6ab02c91fae1",
+   "id": "ue7c18692b238",
    "name": "Background + Light + Panel + Sheen",
    "rect": {
     "x": 0,
@@ -109,7 +109,7 @@
   },
   {
    "kind": "bake",
-   "id": "u59e243930c57",
+   "id": "u87fe5fa45fd1",
    "name": "Panel shade",
    "rect": {
     "x": 440,
@@ -131,7 +131,7 @@
   },
   {
    "kind": "text",
-   "id": "u66043467d505",
+   "id": "u6fe1fb6fb084",
    "name": "Title",
    "rect": {
     "x": 681.1552734375,
@@ -187,7 +187,7 @@
   },
   {
    "kind": "bake",
-   "id": "u9596be4d27b9",
+   "id": "u60cb4d7f09e8",
    "name": "Title spark",
    "rect": {
     "x": 1122,
@@ -209,7 +209,7 @@
   },
   {
    "kind": "text",
-   "id": "u488875f5ab08",
+   "id": "u59cbd261d899",
    "name": "Subtitle",
    "rect": {
     "x": 768.662109375,
@@ -286,7 +286,7 @@
   },
   {
    "kind": "text",
-   "id": "ueb33281186a2",
+   "id": "u0f14c11c2870",
    "name": "Body",
    "rect": {
     "x": 520,
@@ -355,7 +355,7 @@
   },
   {
    "kind": "bake",
-   "id": "udd0c2b61f774",
+   "id": "ub158f12ce95d",
    "name": "XP track",
    "rect": {
     "x": 520,
@@ -377,7 +377,7 @@
   },
   {
    "kind": "bake",
-   "id": "u8f22894a856f",
+   "id": "u9a854585e27e",
    "name": "XP bar",
    "rect": {
     "x": 520,
@@ -410,13 +410,13 @@
   },
   {
    "kind": "group",
-   "id": "u864d971823b8",
+   "id": "uca7761650f63",
    "name": "Button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u678477840a48",
+     "id": "u03a4fd8d1517",
      "name": "Button background",
      "rect": {
       "x": 770,
@@ -463,7 +463,7 @@
     },
     {
      "kind": "text",
-     "id": "u95cf99f0a24e",
+     "id": "u52f8a488514d",
      "name": "Button label",
      "rect": {
       "x": 909.6943359375,
@@ -513,7 +513,7 @@
     }
    ],
    "button": {
-    "target": "u678477840a48",
+    "target": "u03a4fd8d1517",
     "hit": {
      "x": 780,
      "y": 790,
@@ -534,7 +534,7 @@
   },
   {
    "kind": "bake",
-   "id": "u25829024176e-glow",
+   "id": "ub592436c90d3-glow",
    "name": "Badge glow",
    "rect": {
     "x": 1316,
@@ -557,7 +557,7 @@
   },
   {
    "kind": "bake",
-   "id": "u25829024176e",
+   "id": "ub592436c90d3",
    "name": "Badge",
    "rect": {
     "x": 1340,
@@ -579,7 +579,7 @@
   },
   {
    "kind": "bake",
-   "id": "u23998422b421",
+   "id": "u866023465753",
    "name": "Footer + Corner right",
    "rect": {
     "x": 1645.195,
@@ -602,7 +602,7 @@
   },
   {
    "kind": "bake",
-   "id": "ud959889dbc5c",
+   "id": "ucd80ac393ab7",
    "name": "Corner left",
    "rect": {
     "x": -40,
@@ -624,7 +624,7 @@
   },
   {
    "kind": "bake",
-   "id": "u46066c46ff49",
+   "id": "u890918fc7700",
    "name": "Bottom bar",
    "rect": {
     "x": 154,
@@ -646,13 +646,13 @@
   },
   {
    "kind": "group",
-   "id": "u5c7f61caf66a",
+   "id": "u91dc34df8bba",
    "name": "Slots",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u2c86810d20e1",
+     "id": "u36ceae590ecd",
      "name": "Slot 1",
      "rect": {
       "x": 170,
@@ -670,7 +670,7 @@
     },
     {
      "kind": "bake",
-     "id": "ud56345b297fc",
+     "id": "u9985a54344f2",
      "name": "Slot 2",
      "rect": {
       "x": 254,
@@ -688,7 +688,7 @@
     },
     {
      "kind": "bake",
-     "id": "u70839664617c",
+     "id": "ue690fa7771bf",
      "name": "Slot 3",
      "rect": {
       "x": 338,
@@ -718,19 +718,372 @@
   },
   {
    "kind": "group",
-   "id": "u4cbf22babb56",
+   "id": "uf0248ace17f1",
+   "name": "Reward 1",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "uf3897a2815a8",
+     "name": "Reward background",
+     "rect": {
+      "x": 102,
+      "y": 316,
+      "w": 266,
+      "h": 112
+     },
+     "image": "020_Reward_background.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 1 [prefab]/Reward background"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "bake",
+     "id": "ue163e60e486b",
+     "name": "Reward icon",
+     "rect": {
+      "x": 128,
+      "y": 338,
+      "w": 60,
+      "h": 60
+     },
+     "image": "021_Reward_icon.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 1 [prefab]/Reward icon"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "text",
+     "id": "ub5a65639a8c8",
+     "name": "Reward amount",
+     "rect": {
+      "x": 209.162109375,
+      "y": 355.49609375,
+      "w": 55.7646484375,
+      "h": 24.8359375
+     },
+     "textKind": "art",
+     "text": "250",
+     "runs": [
+      {
+       "text": "250",
+       "font": {
+        "ps": "Roboto-Bold",
+        "family": "Roboto",
+        "weight": 700,
+        "italic": false
+       },
+       "size": 34,
+       "tracking": 0,
+       "colour": "#fff4d6ff"
+      }
+     ],
+     "align": "Left",
+     "leading": {
+      "type": "RelativeToIdeal",
+      "relative": 1,
+      "absolute": 0,
+      "modern": true
+     },
+     "paragraphSpacing": {
+      "before": 0,
+      "after": 0
+     },
+     "opacity": 1,
+     "blend": "Normal",
+     "effects": []
+    },
+    {
+     "kind": "bake",
+     "id": "u2cc584639e78",
+     "name": "Reward check",
+     "rect": {
+      "x": 316,
+      "y": 354,
+      "w": 28,
+      "h": 28
+     },
+     "image": "022_Reward_check.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 1 [prefab]/Reward check"
+     ],
+     "scale": 1
+    }
+   ],
+   "prefab": {
+    "name": "Reward",
+    "main": true
+   },
+   "rect": {
+    "x": 110,
+    "y": 320,
+    "w": 250,
+    "h": 96
+   },
+   "anchor": {
+    "x": "left",
+    "y": "middle"
+   }
+  },
+  {
+   "kind": "group",
+   "id": "ud0dc0ec424c4",
+   "name": "Reward 2",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "u63cfc12f922e",
+     "name": "Reward background",
+     "rect": {
+      "x": 102,
+      "y": 432,
+      "w": 266,
+      "h": 112
+     },
+     "image": "023_Reward_background.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 2 [prefab]/Reward background"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "bake",
+     "id": "u6f5c793d9948",
+     "name": "Reward icon",
+     "rect": {
+      "x": 128,
+      "y": 454,
+      "w": 60,
+      "h": 60
+     },
+     "image": "024_Reward_icon.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 2 [prefab]/Reward icon"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "text",
+     "id": "u9beaeedbacfc",
+     "name": "Reward amount",
+     "rect": {
+      "x": 210.7724609375,
+      "y": 471.49609375,
+      "w": 34.9462890625,
+      "h": 24.50390625
+     },
+     "textKind": "art",
+     "text": "12",
+     "runs": [
+      {
+       "text": "12",
+       "font": {
+        "ps": "Roboto-Bold",
+        "family": "Roboto",
+        "weight": 700,
+        "italic": false
+       },
+       "size": 34,
+       "tracking": 0,
+       "colour": "#fff4d6ff"
+      }
+     ],
+     "align": "Left",
+     "leading": {
+      "type": "RelativeToIdeal",
+      "relative": 1,
+      "absolute": 0,
+      "modern": true
+     },
+     "paragraphSpacing": {
+      "before": 0,
+      "after": 0
+     },
+     "opacity": 1,
+     "blend": "Normal",
+     "effects": []
+    },
+    {
+     "kind": "bake",
+     "id": "ucff039f19574",
+     "name": "Reward check",
+     "rect": {
+      "x": 316,
+      "y": 470,
+      "w": 28,
+      "h": 28
+     },
+     "image": "025_Reward_check.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 2 [prefab]/Reward check"
+     ],
+     "hidden": true,
+     "scale": 1
+    }
+   ],
+   "prefab": {
+    "name": "Reward",
+    "main": false
+   },
+   "rect": {
+    "x": 110,
+    "y": 436,
+    "w": 250,
+    "h": 96
+   },
+   "anchor": {
+    "x": "left",
+    "y": "middle"
+   }
+  },
+  {
+   "kind": "group",
+   "id": "u6a275061cbf3",
+   "name": "Reward 3",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "u76912bd326a8",
+     "name": "Reward background",
+     "rect": {
+      "x": 102,
+      "y": 548,
+      "w": 266,
+      "h": 112
+     },
+     "image": "026_Reward_background.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 3 [prefab]/Reward background"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "bake",
+     "id": "ue1e20163caf5",
+     "name": "Reward icon",
+     "rect": {
+      "x": 128,
+      "y": 570,
+      "w": 60,
+      "h": 60
+     },
+     "image": "027_Reward_icon.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 3 [prefab]/Reward icon"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "text",
+     "id": "u1ee6b26bc837",
+     "name": "Reward amount",
+     "rect": {
+      "x": 210.7724609375,
+      "y": 587.794921875,
+      "w": 42.2509765625,
+      "h": 24.205078125
+     },
+     "textKind": "art",
+     "text": "1 x",
+     "runs": [
+      {
+       "text": "1 x",
+       "font": {
+        "ps": "Roboto-Bold",
+        "family": "Roboto",
+        "weight": 700,
+        "italic": false
+       },
+       "size": 34,
+       "tracking": 0,
+       "colour": "#fff4d6ff"
+      }
+     ],
+     "align": "Left",
+     "leading": {
+      "type": "RelativeToIdeal",
+      "relative": 1,
+      "absolute": 0,
+      "modern": true
+     },
+     "paragraphSpacing": {
+      "before": 0,
+      "after": 0
+     },
+     "opacity": 1,
+     "blend": "Normal",
+     "effects": []
+    },
+    {
+     "kind": "bake",
+     "id": "u418e1b2eaefe",
+     "name": "Reward check",
+     "rect": {
+      "x": 316,
+      "y": 586,
+      "w": 28,
+      "h": 28
+     },
+     "image": "028_Reward_check.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Reward 3 [prefab]/Reward check"
+     ],
+     "hidden": true,
+     "scale": 1
+    }
+   ],
+   "prefab": {
+    "name": "Reward",
+    "main": false
+   },
+   "rect": {
+    "x": 110,
+    "y": 552,
+    "w": 250,
+    "h": 96
+   },
+   "anchor": {
+    "x": "left",
+    "y": "middle"
+   }
+  },
+  {
+   "kind": "group",
+   "id": "u3bff43a9461c",
    "name": "HUD",
    "opacity": 1,
    "children": [
     {
      "kind": "group",
-     "id": "u327d898b3363",
+     "id": "ud9f221484224",
      "name": "Coins",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "u2693b24f2aee",
+       "id": "u300d055723e7",
        "name": "Coins background + Coin",
        "rect": {
         "x": 40,
@@ -738,7 +1091,7 @@
         "w": 240,
         "h": 64
        },
-       "image": "020_Coins_background_Coin.png",
+       "image": "029_Coins_background_Coin.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -749,7 +1102,7 @@
       },
       {
        "kind": "text",
-       "id": "uebd165cfa32b",
+       "id": "u81fb3f24051f",
        "name": "Coins amount",
        "rect": {
         "x": 114.7724609375,
@@ -834,13 +1187,13 @@
     },
     {
      "kind": "group",
-     "id": "u309de8f0a55f",
+     "id": "u9247c62d1b37",
      "name": "Timer",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "u80b59045a9b6",
+       "id": "u1b903925030c",
        "name": "Timer track",
        "rect": {
         "x": 1732,
@@ -848,7 +1201,7 @@
         "w": 64,
         "h": 64
        },
-       "image": "021_Timer_track.png",
+       "image": "030_Timer_track.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -858,7 +1211,7 @@
       },
       {
        "kind": "bake",
-       "id": "ud876c5e20b80",
+       "id": "ued4f79ebb1ae",
        "name": "Timer pie",
        "rect": {
         "x": 1736,
@@ -866,7 +1219,7 @@
         "w": 56,
         "h": 56
        },
-       "image": "022_Timer_pie.png",
+       "image": "031_Timer_pie.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -899,13 +1252,13 @@
     },
     {
      "kind": "group",
-     "id": "u06c00726581e",
+     "id": "u4c3e48214cbf",
      "name": "Menu button",
      "opacity": 1,
      "children": [
       {
        "kind": "bake",
-       "id": "ub1f9bdde11f0",
+       "id": "u3a43d8750aa8",
        "name": "Menu background + Menu line + Menu line + Menu line",
        "rect": {
         "x": 1816,
@@ -913,7 +1266,7 @@
         "w": 64,
         "h": 64
        },
-       "image": "023_Menu_background_Menu_line_Menu_line_Menu.png",
+       "image": "032_Menu_background_Menu_line_Menu_line_Menu.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -926,7 +1279,7 @@
       }
      ],
      "button": {
-      "target": "ub1f9bdde11f0",
+      "target": "u3a43d8750aa8",
       "hit": {
        "x": 1816,
        "y": 36,

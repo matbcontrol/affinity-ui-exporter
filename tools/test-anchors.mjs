@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag } = new Function(`${block}\nreturn { ${names} };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -221,6 +221,13 @@ const tests = {
     assert.deepEqual(parseFillTag('12.5 bottom'), { from: 'bottom', value: 0.125 });
     assert.deepEqual(parseFillTag('top,150%'), { from: 'top', value: 1 });
     for (const wrong of [true, '', '50%', 'middle', 'left,half', 'left,10,20']) assert.equal(parseFillTag(wrong), null, String(wrong));
+  },
+  'prefab tags'() {
+    for (const layer of ['Slot', 'Slot 1', 'Slot 12', 'Slot (3)', 'Slot copy', 'Slot copy 2', 'Slot #4']) assert.deepEqual(parsePrefabTag(true, layer), { name: 'Slot', main: false }, layer);
+    assert.deepEqual(parsePrefabTag('main', 'Slot 2'), { name: 'Slot', main: true });
+    assert.deepEqual(parsePrefabTag('Item slot, main', 'Slot 2'), { name: 'Item slot', main: true });
+    assert.deepEqual(parsePrefabTag('Слот', 'Группа'), { name: 'Слот', main: false });
+    assert.deepEqual(parsePrefabTag(true, '42'), { name: '42', main: false });
   },
   'a state of a button replaces the normal look or lies on it'() {
     const grid = (normal, state) => Array.from({ length: 100 }, (_, i) => ({ normal: normal(i), state: state(i) }));

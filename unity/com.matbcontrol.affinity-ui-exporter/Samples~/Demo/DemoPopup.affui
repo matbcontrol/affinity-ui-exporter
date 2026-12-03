@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 1.0.0",
- "exportedAt": "2026-12-03T18:05:06.130Z",
+ "exportedAt": "2026-12-03T18:43:08.075Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -22,7 +22,7 @@
   {
    "ps": "Roboto-Bold",
    "family": "Roboto",
-   "live": 4,
+   "live": 5,
    "baked": 0,
    "installed": true
   },
@@ -44,7 +44,7 @@
  "root": [
   {
    "kind": "bake",
-   "id": "ue35d6686540f",
+   "id": "ud09e4bc052e5",
    "name": "DemoPopup background",
    "rect": {
     "x": 0,
@@ -62,7 +62,7 @@
   },
   {
    "kind": "bake",
-   "id": "uf3ed0289684b",
+   "id": "udae9b2b1410e",
    "name": "Popup panel",
    "rect": {
     "x": 50,
@@ -85,8 +85,122 @@
    "scale": 1
   },
   {
+   "kind": "group",
+   "id": "u71ad0bd4681c",
+   "name": "Daily reward",
+   "opacity": 1,
+   "children": [
+    {
+     "kind": "bake",
+     "id": "u5851ce835db8",
+     "name": "Reward background",
+     "rect": {
+      "x": 582,
+      "y": 316,
+      "w": 266,
+      "h": 112
+     },
+     "image": "003_Reward_background.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Daily reward [prefab:Reward]/Reward background"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "bake",
+     "id": "u1e887e366606",
+     "name": "Reward icon",
+     "rect": {
+      "x": 608,
+      "y": 338,
+      "w": 60,
+      "h": 60
+     },
+     "image": "004_Reward_icon.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Daily reward [prefab:Reward]/Reward icon"
+     ],
+     "scale": 1
+    },
+    {
+     "kind": "text",
+     "id": "u12f02ed42e14",
+     "name": "Reward amount",
+     "rect": {
+      "x": 689.0625,
+      "y": 355.49609375,
+      "w": 43.9609375,
+      "h": 24.8359375
+     },
+     "textKind": "art",
+     "text": "3 x",
+     "runs": [
+      {
+       "text": "3 x",
+       "font": {
+        "ps": "Roboto-Bold",
+        "family": "Roboto",
+        "weight": 700,
+        "italic": false
+       },
+       "size": 34,
+       "tracking": 0,
+       "colour": "#fff4d6ff"
+      }
+     ],
+     "align": "Left",
+     "leading": {
+      "type": "RelativeToIdeal",
+      "relative": 1,
+      "absolute": 0,
+      "modern": true
+     },
+     "paragraphSpacing": {
+      "before": 0,
+      "after": 0
+     },
+     "opacity": 1,
+     "blend": "Normal",
+     "effects": []
+    },
+    {
+     "kind": "bake",
+     "id": "ufadf878ca7af",
+     "name": "Reward check",
+     "rect": {
+      "x": 796,
+      "y": 354,
+      "w": 28,
+      "h": 28
+     },
+     "image": "005_Reward_check.png",
+     "blend": "Normal",
+     "opacity": 1,
+     "sources": [
+      "/Daily reward [prefab:Reward]/Reward check"
+     ],
+     "hidden": true,
+     "scale": 1
+    }
+   ],
+   "prefab": {
+    "name": "Reward",
+    "main": false
+   },
+   "rect": {
+    "x": 590,
+    "y": 320,
+    "w": 250,
+    "h": 96
+   }
+  },
+  {
    "kind": "text",
-   "id": "ud28fa6926060",
+   "id": "uc4d869339bbb",
    "name": "Popup title",
    "rect": {
     "x": 358.88671875,
@@ -127,7 +241,7 @@
   },
   {
    "kind": "text",
-   "id": "u4a8fedf05d0a",
+   "id": "u8936ebacaec3",
    "name": "Popup body",
    "rect": {
     "x": 160,
@@ -240,13 +354,13 @@
   },
   {
    "kind": "group",
-   "id": "u4829c00bf248",
+   "id": "u6ba18298d8c0",
    "name": "OK button",
    "opacity": 1,
    "children": [
     {
      "kind": "bake",
-     "id": "u8b92d263dd0d",
+     "id": "u1527074cd4d2",
      "name": "OK button background",
      "rect": {
       "x": 360,
@@ -254,7 +368,7 @@
       "w": 240,
       "h": 80
      },
-     "image": "003_OK_button_background.png",
+     "image": "006_OK_button_background.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -264,7 +378,7 @@
     },
     {
      "kind": "text",
-     "id": "ud3a4610a4aac",
+     "id": "ud712ee2d5d3c",
      "name": "OK button label",
      "rect": {
       "x": 455.17578125,
