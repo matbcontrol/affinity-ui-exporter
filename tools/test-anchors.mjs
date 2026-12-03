@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt } = new Function(`${block}\nreturn { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook } = new Function(`${block}\nreturn { ${names} };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -172,6 +173,47 @@ const tests = {
     assert.equal(hasHole([{ x: 40, y: 36, w: 220, h: 64 }, { x: 1816, y: 36, w: 64, h: 64 }], box), true);
     assert.equal(hasHole([box, { x: 60, y: 40, w: 40, h: 40 }], box), false);
     assert.equal(hasHole([0, 1, 2, 3, 4].map((i) => ({ x: 40 + i * 370, y: 36, w: 360, h: 64 })), box), false);
+  },
+  'blend modes as Affinity draws them'() {
+    // measured in Affinity 3.3: 60, 150, 230, 60, 150, 230 over 30, 128, 220, 90, 180, 5
+    const backdrop = [30, 128, 220, 90, 180, 5], layer = [60, 150, 230, 60, 150, 230];
+    const measured = {
+      Multiply: [7, 75, 198, 21, 106, 5], Screen: [83, 203, 252, 129, 224, 230], Add: [90, 255, 255, 150, 255, 235], Overlay: [14, 150, 248, 42, 193, 9],
+      SoftLight: [15, 137, 233, 59, 186, 29], HardLight: [14, 150, 248, 42, 193, 206], ColourDodge: [39, 255, 255, 117, 255, 51], ColourBurn: [0, 40, 217, 0, 128, 0],
+      LinearLight: [0, 172, 255, 0, 224, 209], VividLight: [0, 155, 255, 0, 218, 25], Difference: [30, 22, 10, 30, 30, 225], Exclusion: [76, 128, 54, 108, 119, 226],
+    };
+    for (const [mode, goal] of Object.entries(measured))
+      goal.forEach((v, i) => assert.ok(Math.abs(255 * blended(mode, backdrop[i] / 255, layer[i] / 255) - v) <= 1.5, `${mode} ${i}`));
+    assert.deepEqual(drawOver([0, 0, 0, 0], [1, 0.5, 0, 0.5], 'Multiply'), [1, 0.5, 0, 0.5]); // nothing below: the layer itself
+    assert.deepEqual(drawOver([1, 1, 1, 1], [0, 0, 0, 0.25], 'Normal'), [0.75, 0.75, 0.75, 1]);
+  },
+  'black shadows and white glows look the same as Normal'() {
+    assert.equal(looksNormal({ blend: 'Multiply', colour: [0, 0, 0] }), true);
+    assert.equal(looksNormal({ blend: 'Screen', colour: [1, 1, 1] }), true);
+    assert.equal(looksNormal({ blend: 'Screen', colour: [0, 1, 0] }), false);
+    assert.equal(looksNormal({ blend: 'Screen', colour: [0, 0, 0] }), false); // a black Screen shadow is invisible
+    assert.equal(looksNormal({ blend: 'Hue', colour: [1, 0, 0] }), true); // cannot tell: stays as it is
+  },
+  'a glow only matters where its sprite does not cover the backdrop'() {
+    const glow = { blend: 'Screen', colour: [0, 1, 0] }, under = [0.5, 0.4, 0.3, 1];
+    const ring = (cover) => Array.from({ length: 100 }, (_, i) => ({ own: i < 40 ? 1 : 0.4, cover, under }));
+    assert.equal(effectLook(glow, ring(0)).differs, true);
+    assert.equal(effectLook(glow, ring(1)).differs, false);
+    assert.equal(effectLook(glow, ring(0).map((p) => ({ ...p, own: 1 }))).differs, false); // the layer itself, no glow
+    // over black it looks like Normal, but the game may be brighter there
+    const dark = effectLook(glow, ring(0).map((p) => ({ ...p, under: [0, 0, 0, 1] })));
+    assert.equal(dark.differs, true);
+    assert.equal(dark.colour, null);
+  },
+  'an effect takes the colour it has over the design'() {
+    const ring = [0.45, 0.5, 0.55].flatMap((d) => Array.from({ length: 20 }, () => ({ own: 0.6, cover: 0, under: [d, d, d, 1] })));
+    const { colour } = effectLook({ blend: 'Multiply', colour: [0.2, 0, 1] }, ring);
+    [0.1, 0, 0.5].forEach((v, k) => assert.ok(Math.abs(colour[k] - v) < 0.01));
+    // mostly above its own sprite, where it already blends: a new colour would be wrong there
+    const covered = ring.map((p, i) => ({ ...p, cover: i % 10 ? 1 : 0, under: i % 10 ? [0, 0, 0, 1] : [1, 1, 1, 1] }));
+    const look = effectLook({ blend: 'Multiply', colour: [0.2, 0, 1] }, covered);
+    assert.equal(look.differs, true);
+    assert.equal(look.colour, null);
   },
   'layers of the same place stay one sprite'() {
     assert.deepEqual(splitByAnchor([item(700, 400, 50, 50), item(900, 500, 50, 50), item(1100, 600, 50, 50)], W, H), [[0, 1, 2]]);

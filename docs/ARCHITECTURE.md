@@ -28,8 +28,8 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
 2. **Classify** every layer:
    - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline, and overlays that
      end in one colour or a linear gradient) and whose blend mode is Normal. Tags `[live]` / `[bake]` override.
-   - **Group** kept as a container: a group with live text inside, tagged `[split]`, or with Add / Screen / Multiply layers
-     (groups pass blending through by default, so these layers blend with what is below the group), and without effects,
+   - **Group** kept as a container: a group with live text inside, tagged `[split]`, or with Add / Screen / Multiply layers or
+     glows (groups pass blending through by default, so these blend with what is below the group), and without effects,
      masks, adjustments or a non-normal blend. Otherwise the group is baked whole. The SDK does not tell whether a group
      passes blending through.
    - **Mock-up**: `[mock]`, or the painted scene behind the UI (below). Exported to `_assets~` as a reference only, the
@@ -95,6 +95,29 @@ the sprite is centred, what lies on it is centred too, and the background is exp
 Artboards with at least 80% of the area of the document's largest artboard are full screens (`screen.fill`). On smaller ones
 only tags anchor elements.
 
+### Glows and shadows with a blend mode
+
+The blend mode of an inner effect is part of the sprite. An outer shadow or glow blends with the backdrop, and in a sprite drawn
+as Normal it would only do so where the sprite itself has something below it. Affinity draws the shadows of a layer in their
+order, the glow on top of them and then the layer. `effectLook` compares, on a grid of at most 48 × 48 points, the colour of
+the effect with the one its blend mode makes of the design below and of a medium grey. Small renders of the single layers tell
+what lies below and what the same sprite covers. Black Multiply shadows and white Screen glows look the same in both cases and
+need nothing.
+
+- **Screen and Add** (`effectSprites`): the effect becomes a `bake` element of its own, directly below its layer, with the id of
+  the layer and `-glow` or `-shadow` appended. Effects that lie below it get elements too, otherwise a shadow would darken the
+  glow. The SDK cannot set the fill opacity, so the effect cannot be rendered alone. The file holds two pictures of the layer
+  instead, with the effect (`image`) and without it (`without`), and the reader takes the difference. Layers that an Overlay-like
+  layer ties to their backdrop are not split.
+- **Other modes** (Overlay, Multiply, ...) are rendered as Normal with the average colour they have over the design, unless most
+  of the effect lies on its own sprite. Multiply is not a sprite of its own because it would show nothing over the empty parts of
+  the gamma UI buffer.
+- **Live text**: the same colour, for all modes. `near` tells how strong a glow is close to the letters.
+
+While the pictures are rendered, the effects are changed in the document and then restored. Affinity draws an open document again
+after every command, so the changes of all layers are one command: one pass for all sprites, one for the layers without their
+effects, and one each for the first effects, the second effects and so on.
+
 ### Gradient text
 
 Colour and gradient overlays have blend modes, opacities and their own coordinate systems. The exporter does not recompute them:
@@ -152,6 +175,9 @@ it the element keeps its distance to the parent's top-left corner.
   "blend": "Normal|Add|Screen|Multiply", "opacity": 1, "sources": [ "/layer/paths" ],
   "background": "001_background.png" }       // optional: the image repeats this background sprite, which lies below it;
                                              // same size, so readers can cut out the pixels that show nothing else
+                                             // optional "without": "004_frame_without_effects.png": the sprite is
+                                             // a shadow or glow, the part of image that this picture of the same
+                                             // layer does not have; it lies below the layer and has one colour
                                              // optional "slice": { "left", "top", "right", "bottom" }: 9-slice borders in
                                              // document pixels from the edges of rect; true: the reader should find them;
                                              // false: never slice. Without the field the reader decides
@@ -172,6 +198,8 @@ it the element keeps its distance to the parent's top-left corner.
   "effects": [ { "type": "OuterShadow|OuterGlow|Outline|...", "opacity": 1, "blend": "...", "radius": 8,
                  "intensity": 0, "angle": 0.78, "offset": 6, "colour": "#...", "alignment": "Outside" } ] }
                                              // angle in radians; alignment only for strokes (Inside|Centre|Outside)
+                                             // optional "near" for glows: average opacity up to a tenth of the font
+                                             // size away from the letters
 ```
 
 Readers must ignore unknown fields. Breaking changes increase `version`.
@@ -202,6 +230,10 @@ Template contents:
   image uses a material with the "Affinity UI Exporter/Blend" shader, with blend factors per mode (Normal
   `One, OneMinusSrcAlpha`; Add `One, One`; Screen `One, OneMinusSrcColor`; Multiply `DstColor, OneMinusSrcAlpha`;
   light-type modes keep the destination alpha).
+- `without` → `PixelImage.EffectBehind`: the effect has one colour, and its opacity is
+  (alpha with − alpha without) / (1 − alpha without). The part an opaque layer hides is filled smoothly from coarser versions of the
+  image, so that the sprite can be stored small. For slicing it is filled with the closest pixels, which keeps the columns and
+  rows along straight edges equal.
 - **9-slice** (`SpriteSlicer`): the longest range of equal columns and of equal rows is found in each sprite (premultiplied,
   tolerance 1/255, compared with the first column of the range so that slow gradients do not count). A sprite is sliced when
   a range takes at least half of its axis; then a central range of two pixels is enough on the other axis, which keeps the
@@ -225,7 +257,8 @@ Template contents:
   character spacing between them. Paragraph spacing maps to `paragraphSpacing`; the first line
   of frame text is lifted from the ascent to the cap height. Effects map to the TMP SDF material: outer shadow / glow
   → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
-  units (`samplingPointSize / (gradientScale × fontSize)` per pixel).
+  units (`samplingPointSize / (gradientScale × fontSize)` per pixel). The underlay cannot reach further than the padding of the
+  font atlas, so the opacity of a glow is set to give the average of `near` close to the letters.
 - **gradient** → a material with a ramp texture (keyword `AFFINITY_GRADIENT` of the text shader) and an `AffinityTextGradient`
   component, which writes every vertex's position on the gradient into the second UV channel whenever TMP builds the mesh. The
   gradient belongs to the rect, so it stays in place when code changes the text. TMP's own vertex gradient is not used: it
@@ -255,7 +288,7 @@ get different results for anything translucent. `AffinityGammaUIFeature` (URP 17
 ## Verification
 
 The repository's tools compare Affinity's `_preview.png` with a render of the imported prefab
-(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.89/255 (a choice screen with
-large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.55/255 and 1.43/255. Compression and
+(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.61/255 (a choice screen with
+large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.52/255 and 1.43/255. Compression and
 reduced sprites account for 0.01 to 0.2 of that. A Linear URP project with
 the gamma UI feature gives the same within 0.03/255.

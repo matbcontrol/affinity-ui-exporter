@@ -92,7 +92,8 @@ name, and the screen name of a document without artboards), `artboards` (names o
 default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
-document background must be transparent (document setup); the exporter reports it when it is not.
+document background must be transparent (document setup); the exporter reports it when it is not. Glows with a blend mode are
+also switched off and on again during the export. Each such change is a step in the undo history.
 
 ### Layer name tags
 
@@ -115,7 +116,11 @@ Automatic rules:
   parts of different colours, a non-normal blend mode) is baked;
 - groups with masks, adjustments or effects are baked whole; the report says when they contained text;
 - other groups without live text become one sprite, unless they contain Add, Screen or Multiply layers, which have to blend
-  with what is below the group.
+  with what is below the group;
+- outer glows and shadows with the blend mode Screen or Add become an image of their own right below their layer ("Icon glow"),
+  so they light up whatever the game draws there. To move a layer and its glow together, group it in Affinity and tag the
+  group `[split]`. Outer glows and shadows with other blend modes, and those of live text, get the colour they have over the
+  design.
 
 ### Screens of other sizes and proportions
 
@@ -214,7 +219,7 @@ Two 3840×2160 screens as examples, sizes in the player:
 
 | | Uncompressed sprites | Atlas, BC7 | Exported at 0.5x |
 |---|---|---|---|
-| Choice screen with painted cards | 32 MB | 6.1 MB | 1.6 MB |
+| Choice screen with painted cards | 32 MB | 6.3 MB | 1.6 MB |
 | Battle HUD | 5.5 MB | 1.3 MB | 0.4 MB |
 
 Export at **0.5x** (the sprite scale in the dialog) when a 4K design is for a game that runs at 1080p: Affinity renders the
@@ -251,6 +256,8 @@ projects the feature does nothing.
 - Very large live text has slightly rounded corners, like all TextMesh Pro text; tag a decorative title `[bake]` to keep it exact.
 - Add layers over bright areas come out a little brighter than in Affinity, which limits the sum before it applies the
   opacity. GPU blending cannot do that.
+- The glow of live text is narrower than in Affinity, because TextMesh Pro only draws it near the letters. Its strength there is
+  the same.
 - Text with tracking is drawn without kerning (TextMesh Pro drops the tracking between kerned letters of dynamic fonts).
 - TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
 - Different font families inside one text layer are drawn with the first run's font (weights and italics of the same family are fine).

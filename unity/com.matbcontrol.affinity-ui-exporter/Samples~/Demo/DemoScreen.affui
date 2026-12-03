@@ -2,7 +2,7 @@
  "format": "affui",
  "version": 1,
  "generator": "Unity UI Exporter for Affinity 0.1.0",
- "exportedAt": "2026-12-02T23:04:27.766Z",
+ "exportedAt": "2026-12-03T07:54:05.051Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -430,15 +430,38 @@
   },
   {
    "kind": "bake",
-   "id": "u5e2a643ce50b",
-   "name": "Badge",
+   "id": "u5e2a643ce50b-glow",
+   "name": "Badge glow",
    "rect": {
     "x": 1316,
     "y": 226,
     "w": 218,
     "h": 218
    },
-   "image": "006_Badge.png",
+   "image": "007_Badge_glow.png",
+   "blend": "Screen",
+   "opacity": 1,
+   "sources": [
+    "/Badge"
+   ],
+   "without": "006_Badge_without_effects.png",
+   "scale": 1,
+   "anchor": {
+    "x": "center",
+    "y": "middle"
+   }
+  },
+  {
+   "kind": "bake",
+   "id": "u5e2a643ce50b",
+   "name": "Badge",
+   "rect": {
+    "x": 1340,
+    "y": 250,
+    "w": 170,
+    "h": 170
+   },
+   "image": "008_Badge.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -460,7 +483,7 @@
     "w": 288.918,
     "h": 150
    },
-   "image": "007_Footer_Corner_right.png",
+   "image": "009_Footer_Corner_right.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -483,7 +506,7 @@
     "w": 150,
     "h": 150
    },
-   "image": "008_Corner_left.png",
+   "image": "010_Corner_left.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -505,7 +528,7 @@
     "w": 1612,
     "h": 48
    },
-   "image": "009_Bottom_bar.png",
+   "image": "011_Bottom_bar.png",
    "blend": "Normal",
    "opacity": 1,
    "sources": [
@@ -533,7 +556,7 @@
       "w": 72,
       "h": 72
      },
-     "image": "010_Slot_1.png",
+     "image": "012_Slot_1.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -551,7 +574,7 @@
       "w": 72,
       "h": 72
      },
-     "image": "011_Slot_2.png",
+     "image": "013_Slot_2.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -569,7 +592,7 @@
       "w": 72,
       "h": 72
      },
-     "image": "012_Slot_3.png",
+     "image": "014_Slot_3.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [
@@ -611,7 +634,7 @@
         "w": 240,
         "h": 64
        },
-       "image": "013_Coins_background_Coin.png",
+       "image": "015_Coins_background_Coin.png",
        "blend": "Normal",
        "opacity": 1,
        "sources": [
@@ -715,7 +738,7 @@
       "w": 64,
       "h": 64
      },
-     "image": "014_Menu_button.png",
+     "image": "016_Menu_button.png",
      "blend": "Normal",
      "opacity": 1,
      "sources": [

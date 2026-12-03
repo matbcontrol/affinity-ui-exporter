@@ -25,6 +25,9 @@ First version.
 - Textures: the sprites of a screen share an atlas in the compressed format of the platform, identical sprites are stored once,
   and glows, soft shadows and gradients are stored smaller. Sprites are no longer readable. The mock-up picture is not part of
   builds. The exporter can write sprites at half size (0.5x).
+- Outer glows and shadows with the blend mode Screen or Add are images of their own below their layer and light up what is under
+  them. With other blend modes, and on live text, they have the colour they have over the design. Glows of live text are as strong
+  near the letters as in Affinity.
 - Text with linear gradients and colour overlays stays live: the exporter measures the resulting colours, `AffinityTextGradient`
   and the text shader draw them, also after code changes the text and together with outlines and shadows.
 - The painted scene behind the UI (pictures, fog, light, and what an opaque picture hides) is recognised as a mock-up as a

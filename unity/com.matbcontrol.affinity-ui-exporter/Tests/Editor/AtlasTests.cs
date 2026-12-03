@@ -144,7 +144,70 @@ namespace AffinityUIExporter.Editor.Tests
             Assert.That(image.px.Count(c => c.a == 255), Is.EqualTo(40), "alpha does not change");
         }
 
+        // a purple rounded shape with an orange glow below it, as Affinity draws it, with and without the glow
+        private static (PixelImage with, PixelImage without) Glowing(Func<int, int, float> shape, Func<int, int, float> glow, int w, int h)
+        {
+            var without = Draw(w, h, (x, y) => new Color32(90, 60, 140, (byte)Mathf.Round(255 * shape(x, y))));
+            var with = Draw(w, h, (x, y) =>
+            {
+                float s = shape(x, y), g = glow(x, y) * (1 - s), a = s + g;
+                return a <= 0 ? new Color32(0, 0, 0, 0) : new Color32((byte)Mathf.Round((90 * s + 255 * g) / a), (byte)Mathf.Round((60 * s + 120 * g) / a), (byte)Mathf.Round((140 * s + 40 * g) / a), (byte)Mathf.Round(255 * a));
+            });
+            return (with, without);
+        }
+
+        [Test]
+        public void Glow_IsTheDifferenceOfTwoPictures()
+        {
+            float Distance(int x, int y) => new Vector2(x - 99.5f, y - 99.5f).magnitude;
+            float Glow(int x, int y) => 0.7f * Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(30f, 95f, Distance(x, y)));
+            var (with, without) = Glowing((x, y) => Mathf.Clamp01(50.5f - Distance(x, y)), Glow, 200, 200);
+            var glow = with.EffectBehind(without, true);
+            Assert.That(new[] { glow.px[0].r, glow.px[0].g, glow.px[0].b }, Is.EqualTo(new byte[] { 255, 120, 40 }).Within(2), "one colour");
+            for (int y = 0; y < 200; y += 7)
+                for (int x = 0; x < 200; x += 7)
+                    if (Distance(x, y) > 52) Assert.That(glow.px[y * 200 + x].a / 255f, Is.EqualTo(Glow(x, y)).Within(0.01f), $"{x}, {y}");
+            Assert.That(glow.px[100 * 200 + 100].a / 255f, Is.EqualTo(Glow(99 + 51, 99)).Within(0.06f), "filled below the layer");
+            Assert.That(glow.Reduced().width, Is.LessThanOrEqualTo(100), "smooth enough to be stored smaller");
+        }
+
+        [Test]
+        public void Glow_OfATranslucentLayer_IsMeasuredBelowIt()
+        {
+            var (with, without) = Glowing((x, y) => x >= 20 && x < 60 ? 0.5f : 0f, (x, y) => x < 40 ? 0.6f : 0f, 80, 20);
+            var glow = with.EffectBehind(without, true);
+            Assert.That(glow.px[10 * 80 + 30].a, Is.EqualTo(153).Within(3));
+            Assert.That(glow.px[10 * 80 + 50].a, Is.EqualTo(0).Within(3), "a shadow that does not show through its layer");
+        }
+
+        [Test]
+        public void Glow_AroundAPanel_CanBeSliced()
+        {
+            float Outside(int v, int from, int to) => v < from ? from - v : v > to ? v - to : 0;
+            var (with, without) = Glowing((x, y) => x >= 30 && x < 270 && y >= 30 && y < 130 ? 1f : 0f,
+                (x, y) => 0.6f * Mathf.Clamp01(1f - new Vector2(Outside(x, 30, 269), Outside(y, 30, 129)).magnitude / 28f), 300, 160);
+            var glow = with.EffectBehind(without, false);
+            var border = SpriteSlicer.Auto(ref glow, false, false);
+            Assert.That(border, Is.Not.EqualTo(Vector4.zero));
+            Assert.That(glow.width, Is.LessThan(150));
+        }
+
         // ------------------------------------------------------------------ the sample with default settings
+
+        [Test]
+        public void ScreenGlow_IsAnImageOfItsOwn_BelowItsLayer()
+        {
+            Image glow = ImageOf("Badge glow"), badge = ImageOf("Badge");
+            Assert.That(glow.material.name, Does.EndWith("Screen"));
+            Assert.That(badge.material.name, Does.EndWith("Normal"));
+            Assert.That(glow.transform.parent, Is.SameAs(badge.transform.parent));
+            Assert.That(glow.transform.GetSiblingIndex(), Is.EqualTo(badge.transform.GetSiblingIndex() - 1));
+            Assert.That(glow.rectTransform.anchorMin, Is.EqualTo(badge.rectTransform.anchorMin));
+            Assert.That(glow.rectTransform.anchorMax, Is.EqualTo(badge.rectTransform.anchorMax));
+            Assert.That(glow.rectTransform.rect.width, Is.GreaterThan(badge.rectTransform.rect.width + 20));
+            var px = Read(glow.sprite).px;
+            Assert.That(px.All(c => c.a < 8 || (Math.Abs(c.r - 255) < 8 && Math.Abs(c.g - 90) < 8 && Math.Abs(c.b - 120) < 8)), "only the colour of the glow, without the badge");
+        }
 
         [Test]
         public void Sprites_ShareOneCompressedAtlas()
@@ -178,7 +241,7 @@ namespace AffinityUIExporter.Editor.Tests
             foreach (var image in _screen.GetComponentsInChildren<Image>(true).Where(i => i.type == Image.Type.Simple))
             {
                 string png = Path.Combine(Path.GetFullPath(SampleFolder), "DemoScreen_assets~", image.sprite.name + ".png");
-                if (image.name.StartsWith("Background + ")) continue; // cut out of the background
+                if (image.name.StartsWith("Background + ") || image.name.EndsWith(" glow")) continue; // cut out of the background or from behind its layer
                 var expected = PixelImage.Load(png).Trimmed(out _);
                 var actual = Read(image.sprite);
                 if (actual.width != expected.width || actual.height != expected.height) expected = expected.Resample(actual.width, actual.height);
