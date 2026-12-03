@@ -1,6 +1,6 @@
 {
   "name": "AffinityUIExporter",
   "rootNamespace": "AffinityUIExporter",
-  "references": [ "Unity.TextMeshPro" ],
+  "references": [ "Unity.TextMeshPro", "UnityEngine.UI" ],
   "autoReferenced": true
 }

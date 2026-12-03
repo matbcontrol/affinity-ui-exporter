@@ -198,7 +198,7 @@ Template contents:
   proportions change. `AspectRatioFitter` is not used because it would move backgrounds that bleed over the screen's edges.
 - `background` → pixels that differ by less than 8/255 from the background sprite and are connected to the image border
   fade out, so the background below can be scaled without a visible border around the sprite, and the sprite is trimmed.
-- **bake** → `Image` with a sprite (sub-asset). Fully transparent borders are trimmed and the rect adjusted. Every
+- **bake** → `Image` with a sprite (sub-asset) on an atlas. Fully transparent borders are trimmed and the rect adjusted. Every
   image uses a material with the "Affinity UI Exporter/Blend" shader, with blend factors per mode (Normal
   `One, OneMinusSrcAlpha`; Add `One, One`; Screen `One, OneMinusSrcColor`; Multiply `DstColor, OneMinusSrcAlpha`;
   light-type modes keep the destination alpha).
@@ -209,6 +209,13 @@ Template contents:
   `Image` is `Sliced`. The result equals the original at the design size, also between pixels. Axes that are uniform
   from edge to edge need no border. Sprites with `cover` are only cut on such axes. Borders given in the file are used as
   they are, corrected for trimmed transparency, and the middle is cut only where it is uniform.
+- **Atlases** (`PixelImage`, `AtlasPacker`): after trimming and slicing, transparent pixels take the colour of the closest visible
+  ones, because filtering and block compression would otherwise darken the edges. Smooth sprites are averaged down to a half, a
+  quarter or an eighth, as long as bilinear filtering brings back the original (99.5% of the pixels within 2/255, none off by
+  more than 5). Identical sprites share their pixels, but every element keeps a Sprite asset of its own, so references to it do
+  not depend on other layers. Skyline packing tries 64 page widths; pages are multiples of four pixels, not powers of two.
+  Every sprite is surrounded by four pixels that repeat its edge. `TextureGenerator` compresses the pages for the build target,
+  without a readable copy.
 - **text** → `TextMeshProUGUI` with the first run's font, size, colour and tracking as properties. Runs of another style
   become rich text (`<color>`, `<size>`, `<cspace>`, `<font-weight>` and `<i>` for another weight or style of the same
   family); art text does not wrap, frame text wraps inside the frame. The box of art text is that of its visible glyphs, while
@@ -228,7 +235,9 @@ Template contents:
   its family (read from the TTF/OTF `name` and `OS/2` tables), so `<font-weight=700>` uses the real bold typeface.
 - **group** → empty `RectTransform` (a `CanvasGroup` when opacity < 1).
 - Each element gets an `AffinityNode` component with its id; the report is shown as import warnings.
-- Mock-ups go under a disabled, `EditorOnly` child "_Mockup (editor only)".
+- Mock-ups go under a disabled child "_Mockup (editor only)". `AffinityMockup` finds the picture by the GUID of the `.affui` and its
+  name, in the editor only: the `EditorOnly` tag removes objects from scenes, but a prefab in `Resources` or an asset bundle
+  would still bring a referenced texture into the build.
 
 ## Gamma UI in Linear URP projects
 
@@ -246,6 +255,7 @@ get different results for anything translucent. `AffinityGammaUIFeature` (URP 17
 ## Verification
 
 The repository's tools compare Affinity's `_preview.png` with a render of the imported prefab
-(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.84/255 (a choice screen with
-large cards) and 0.23/255 (a battle HUD over a painted scene); on the demo screens 1.35/255 each. A Linear URP project with
+(`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.89/255 (a choice screen with
+large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.55/255 and 1.43/255. Compression and
+reduced sprites account for 0.01 to 0.2 of that. A Linear URP project with
 the gamma UI feature gives the same within 0.03/255.

@@ -56,7 +56,7 @@ const CONFIG = {
   outputFolder: null, // where export folders are written; null = <Desktop>/AffinityExport. A folder inside a Unity
                       // project's Assets imports by itself. From the Scripts panel the folder must be listed in
                       // Settings > Scripting > File System access; through MCP only the Desktop is writable.
-  bakeScale: 1, // 1 = document pixels; 2 = @2x sprites (layout stays in document pixels)
+  bakeScale: 1, // sprite pixels per document pixel: 1; 2 = @2x sprites; 0.5 for a 4K design of a 1080p game (layout stays in document pixels)
   writeIds: true,
   idKey: 'unity.id',
   autoMockCoverage: 0.9, // pictures covering >= 90% of the screen can belong to the mock-up scene behind the UI
@@ -1201,11 +1201,13 @@ function withScreenAlone(doc, keepNodes, keepFill, fn) {
   }
 }
 
+const screenPixels = () => (CONFIG.bakeScale === 1 ? null : { width: Math.round(screen.w * CONFIG.bakeScale), height: Math.round(screen.h * CONFIG.bakeScale) });
+
 // checkAlpha: the rendered layers do not cover the whole screen, so an opaque PNG means an opaque document background
 // (a fully opaque render is written without alpha, which is fine)
 function exportScreenArea(doc, file, checkAlpha) {
   const opts = FileExportOptions.createWithPresetName('PNG');
-  const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
+  const size = screenPixels();
   const error = collectExportError(doc.export(file, opts, screenArea(), size));
   if (!error && checkAlpha && !pngHasAlpha(file)) {
     warn(null, 'the document background is not transparent, so whole-screen renders come out opaque and cover the UI below them. ' +
@@ -1320,7 +1322,7 @@ function exportScreen(doc, dir, name) {
   if (CONFIG.exportPreview) {
     doc.selection = null;
     const opts = FileExportOptions.createWithPresetName('PNG');
-    const size = CONFIG.bakeScale === 1 ? null : { width: screen.w * CONFIG.bakeScale, height: screen.h * CONFIG.bakeScale };
+    const size = screenPixels();
     doc.export(assets + '/_preview.png', opts, screenArea(), size);
   }
 
@@ -1393,8 +1395,9 @@ function askSettings(doc, spread, artboards) {
   const exportGroup = col.addGroup('Export');
   const output = exportGroup.addTextBox('Export to folder', saved.outputFolder || CONFIG.outputFolder || defaultOutputFolder()).setIsFullWidth();
   const folder = exportGroup.addTextBox('Name', saved.exportName || CONFIG.exportName || sanitize(doc.title || 'Screen')).setIsFullWidth();
-  const scales = ['1x', '2x', '3x', '4x'];
-  const scale = exportGroup.addComboBox('Sprite scale', scales, Math.max(0, Math.min(3, (saved.bakeScale || CONFIG.bakeScale) - 1)));
+  const scales = [0.5, 1, 2, 3, 4];
+  const wantedScale = scales.indexOf(saved.bakeScale || CONFIG.bakeScale);
+  const scale = exportGroup.addComboBox('Sprite scale', scales.map((v) => v + 'x'), wantedScale < 0 ? scales.indexOf(1) : wantedScale);
 
   const boxes = [];
   if (artboards.length) {
@@ -1414,7 +1417,7 @@ function askSettings(doc, spread, artboards) {
   if (!isOk(dlg.runModal())) return false;
   CONFIG.outputFolder = normalizeFolder(output.text) || defaultOutputFolder();
   CONFIG.exportName = sanitize(folder.text || doc.title || 'Screen');
-  CONFIG.bakeScale = scale.selectedIndex + 1;
+  CONFIG.bakeScale = scales[scale.selectedIndex];
   CONFIG.artboards = artboards.length ? boxes.filter(([, box]) => box.value).map(([name]) => name) : null;
   CONFIG.writeIds = ids.value;
   CONFIG.autoAnchors = anchors.value;
