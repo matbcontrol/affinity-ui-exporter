@@ -1,4 +1,5 @@
 # the same line ends on every system; Unity and Affinity read both
 * text=auto eol=lf
 *.png binary
+*.afscript binary
 *.affui linguist-language=JSON linguist-generated

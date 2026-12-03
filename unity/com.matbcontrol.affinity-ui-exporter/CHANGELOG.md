@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-12-03
 
 First public version.
 

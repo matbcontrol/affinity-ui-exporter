@@ -1,4 +1,4 @@
-# Pushing a tag like v1.0.0 prepares a draft release with the exporter script attached. Publishing it is up to you.
+# Pushing a tag like v1.0.0 prepares a draft release with the exporter attached. Publishing it is up to you.
 name: Release
 
 on:
@@ -30,8 +30,8 @@ jobs:
 
           ### Install
 
-          - **Affinity:** put \`export-to-unity.js\` into the Script Editor, as in the [quick start](https://github.com/$GITHUB_REPOSITORY#quick-start).
+          - **Affinity:** import \`export-to-unity.afscript\` below into the Scripts Library, as in the [quick start](https://github.com/$GITHUB_REPOSITORY#quick-start).
           - **Unity:** Package Manager, **Install package from git URL**:
             \`https://github.com/$GITHUB_REPOSITORY.git?path=/unity/com.matbcontrol.affinity-ui-exporter#$GITHUB_REF_NAME\`
           END
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md affinity/exporter/export-to-unity.js
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md affinity/exporter/export-to-unity.afscript affinity/exporter/export-to-unity.js

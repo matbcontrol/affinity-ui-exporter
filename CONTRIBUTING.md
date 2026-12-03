@@ -11,10 +11,11 @@ report at the end of the `.affui` file lists what the exporter decided about the
 | Path | What it is |
 |---|---|
 | `affinity/exporter/export-to-unity.js` | the exporter, one file that runs inside Affinity |
+| `affinity/exporter/export-to-unity.afscript` | the same script as a file for Affinity's Scripts Library, made by Affinity for every release |
 | `affinity/samples/create-demo-screen.js` | creates the demo document that the sample and the tests are made from |
 | `unity/com.matbcontrol.affinity-ui-exporter/` | the Unity package: `.affui` importer, shaders, font tools, URP feature, sample and EditMode tests |
 | `unity/harness/` | editor scripts for test projects: render a bundle to PNG, check an installation |
-| `tools/` | Node scripts without dependencies (Node 20 or newer) |
+| `tools/` | Node scripts without dependencies (Node 22.15 or newer) |
 | `docs/ARCHITECTURE.md` | how the exporter and the importer decide, and the file format |
 
 ## Checks
@@ -83,11 +84,12 @@ writes, run both scripts as above and replace the content of
 ## Releasing
 
 1. Set the version in `package.json`, in the first line and the `generator` of the exporter, and in `CHANGELOG.md` with the date.
-   `node tools/check-repo.mjs --tag v<version>` tells what is missing.
-2. Run `unity-check.mjs`, and export and compare the demo document.
-3. Push the tag `v<version>`. GitHub then prepares a draft release with `export-to-unity.js` attached.
-4. Add the exporter to Affinity's Scripts Library, export it from there as `export-to-unity.afscript`, attach that too, and publish the
-   draft.
+2. Make `export-to-unity.afscript` from the new exporter. In Affinity open **Window → Scripting → Script Editor**, **New Script**, paste
+   `export-to-unity.js`, turn on only **File System** under the gear, and save it as "Unity UI Exporter" with the version in the
+   description. Then right click it in the Scripts Library, **Export Script...**, and replace the file in `affinity/exporter`.
+3. `node tools/check-repo.mjs --tag v<version>` tells what is missing, also when the script in the file is an older one.
+4. Run `unity-check.mjs`, and export and compare the demo document.
+5. Push the tag `v<version>`. GitHub then prepares a draft release with both files attached. Read it and publish it.
 
 ## Licence
 

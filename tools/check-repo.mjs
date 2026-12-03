@@ -1,4 +1,4 @@
-// Checks what is easy to forget in this repository. Runs on GitHub for every push; needs nothing but Node 20+ and git.
+// Checks what is easy to forget in this repository. Runs on GitHub for every push; needs nothing but Node 22.15+ and git.
 //
 // Usage: node tools/check-repo.mjs                 all checks
 //        node tools/check-repo.mjs --tag v1.0.0    also: the tag is the version of the package, and the changelog has its date
@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { zstdDecompressSync } from 'node:zlib';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 const PACKAGE = 'unity/com.matbcontrol.affinity-ui-exporter';
@@ -106,11 +107,27 @@ const checks = {
   },
 };
 
+// The script in an .afscript file: JSON in a block compressed with Zstandard, followed by a short table.
+function scriptIn(file) {
+  const start = file.indexOf(Buffer.from([0x28, 0xb5, 0x2f, 0xfd]));
+  for (let end = file.length; start >= 0 && end > file.length - 1024; end--) {
+    let text;
+    try { text = zstdDecompressSync(file.subarray(start, end)).toString('utf8'); } catch { continue; }
+    const code = text.match(/"code":("(?:[^"\\]|\\.)*")/)?.[1];
+    return code && JSON.parse(code).replace(/\r\n/g, '\n').trim();
+  }
+  return null;
+}
+
 const at = process.argv.indexOf('--tag');
 if (at >= 0) {
   checks['the tag fits the version'] = () => {
     if (process.argv[at + 1] !== 'v' + version) problem(`the tag is ${process.argv[at + 1]}, the version ${version}`);
     if (section && !/^\d{4}-\d{2}-\d{2}$/.test(section[1])) problem(`CHANGELOG.md: the date of ${version} is "${section[1]}"`);
+  };
+  checks['the file for Affinity contains the current script'] = () => {
+    const file = 'affinity/exporter/export-to-unity.afscript';
+    if (scriptIn(readFileSync(file)) !== read('affinity/exporter/export-to-unity.js').trim()) problem(`${file} is older than the .js file: export it from Affinity again (CONTRIBUTING.md)`);
   };
 }
 
