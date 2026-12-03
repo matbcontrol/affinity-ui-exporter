@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-03
 
 ### Added
 
@@ -12,6 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
   their states.
 - `[fill:left]`, `[fill:right]`, `[fill:top]`, `[fill:bottom]` and `[fill:radial]`: bars and timers with one value from 0 to 1
   (`AffinityFill`).
+
+### Updating from 1.0.0
+
+- Unity: change `#v1.0.0` to `#v1.1.0` in the git URL of the package. Unity then imports all `.affui` files again. Variants keep
+  their overrides. The prefab files change once, because `AffinityNode` has new fields.
+- Affinity: delete "Unity UI Exporter" in the Scripts Library (right click, **Delete Script...**) and import the new file, because Affinity
+  would add a second script with the same name.
+- The new tags need both the new script and the new package.
 
 ## [1.0.0] - 2026-12-03
 
