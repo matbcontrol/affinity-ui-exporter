@@ -55,7 +55,7 @@ namespace AffinityUIExporter.Editor
         }
 
         // design components: copied from the template; their state belongs to the designer
-        private static readonly Type[] Graphics = { typeof(Image), typeof(TextMeshProUGUI) };
+        private static readonly Type[] Graphics = { typeof(Image), typeof(TextMeshProUGUI), typeof(AffinityMockup) };
 
         private static void Apply(GameObject template, GameObject root)
         {

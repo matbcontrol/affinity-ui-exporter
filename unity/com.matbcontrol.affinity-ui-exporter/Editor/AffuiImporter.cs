@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using TMPro;
+using Unity.Collections;
 using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEngine;
@@ -15,13 +16,13 @@ namespace AffinityUIExporter.Editor
 {
     /// <summary>
     /// Imports a .affui bundle (written by affinity/exporter/export-to-unity.js): baked sprites (read from the sibling
-    /// "&lt;name&gt;_assets~" folder), materials and a generated uGUI hierarchy ("template") become sub-assets, and
+    /// "&lt;name&gt;_assets~" folder, packed into compressed atlases), materials and a generated uGUI hierarchy ("template") become sub-assets, and
     /// <see cref="AffuiPrefabSync"/> then creates or updates "&lt;name&gt;.prefab" next to the file from that template.
     /// Layout is in Affinity document pixels (Y down). Full screens stretch to their parent, popups keep their size;
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(15, "affui")]
+    [ScriptedImporter(16, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -34,7 +35,19 @@ namespace AffinityUIExporter.Editor
         [Tooltip("Cut the uniform middle out of panels, buttons and lines and draw them as sliced images: smaller textures, and the corners keep their shape when the element is resized. Borders given in Affinity ([9slice:24]) are applied either way.")]
         public bool sliceUniformSprites = true;
 
-        [Tooltip("Add the mock-up background from Affinity as a disabled, EditorOnly child for alignment checks.")]
+        [Tooltip("Pack the sprites of the screen into atlases, so that the UI is drawn in fewer batches. Identical sprites are stored once.")]
+        public bool packAtlas = true;
+
+        [Tooltip("Largest side of an atlas in pixels. Sprites that are larger get a texture of their own.")]
+        public int maxAtlasSize = 4096;
+
+        [Tooltip("Texture compression for the platform: High Quality is BC7 on desktop and ASTC 4x4 on mobile (a quarter of the uncompressed size), Normal Quality is DXT5 and ASTC 6x6.")]
+        public TextureImporterCompression compression = TextureImporterCompression.CompressedHQ;
+
+        [Tooltip("Store glows, soft shadows and gradients at a half to an eighth of their size when that makes no visible difference.")]
+        public bool reduceSmoothSprites = true;
+
+        [Tooltip("Add the mock-up background from Affinity as a disabled child for alignment checks. It is only drawn in the editor, and its picture is not part of builds.")]
         public bool includeMockReference = true;
 
         [Tooltip("Font used when an Affinity font cannot be resolved. Empty = TMP default font.")]
@@ -46,6 +59,7 @@ namespace AffinityUIExporter.Editor
         private readonly Dictionary<string, Material> _materials = new Dictionary<string, Material>();
         private readonly Dictionary<string, TMP_FontAsset> _fontCache = new Dictionary<string, TMP_FontAsset>();
         private readonly HashSet<string> _usedIdentifiers = new HashSet<string>();
+        private readonly List<PendingSprite> _sprites = new List<PendingSprite>();
         private List<AffuiFontMap> _fontMaps;
         private Shader _blendShader;
         private Shader _textShader;
@@ -57,6 +71,7 @@ namespace AffinityUIExporter.Editor
             _fontCache.Clear();
             _glyphs.Clear();
             _usedIdentifiers.Clear();
+            _sprites.Clear();
 
             var data = MiniJson.Parse(File.ReadAllText(ctx.assetPath, Encoding.UTF8)) as Dictionary<string, object>;
             if (data == null || J.Str(data, "format") != "affui")
@@ -103,13 +118,14 @@ namespace AffinityUIExporter.Editor
                     AddNode(mockRoot.gameObject, MockupId, "mockup");
                     for (int i = 0; i < mocks.Count; i++)
                     {
-                        var image = CreateImage(mocks[i], mockRoot, screenRect, "mock", trim: false);
-                        if (image != null) AddNode(image.gameObject, MockupId + "/" + i, "mock");
+                        var picture = CreateMockup(mocks[i], mockRoot, screenRect);
+                        if (picture != null) AddNode(picture.gameObject, MockupId + "/" + i, "mock");
                     }
                 }
             }
 
             BuildChildren(J.Arr(data, "root"), rootRt, screenRect);
+            BuildAtlases();
 
             var report = J.Arr(data, "report");
             if (report != null)
@@ -158,7 +174,7 @@ namespace AffinityUIExporter.Editor
                 switch (kind)
                 {
                     case "group": rt = CreateGroup(e, parent, parentRect); break;
-                    case "bake": rt = CreateImage(e, parent, parentRect, "bake", trimTransparentBorders); break;
+                    case "bake": rt = CreateImage(e, parent, parentRect); break;
                     case "text": rt = CreateText(e, parent, parentRect); break;
                     default: _ctx.LogImportWarning($"Unknown element kind '{kind}'"); continue;
                 }
@@ -243,65 +259,189 @@ namespace AffinityUIExporter.Editor
 
         // ------------------------------------------------------------------ baked images
 
-        private RectTransform CreateImage(object e, RectTransform parent, Rect parentRect, string kind, bool trim)
+        // a sprite whose texture is created once all sprites of the screen are known
+        private sealed class PendingSprite
+        {
+            public Image image;
+            public PixelImage pixels;
+            public Vector4 border;
+            public float pixelsPerUnit;
+            public string id, name;
+        }
+
+        private string ImagePath(object e)
         {
             string file = J.Str(e, "image");
             string path = Path.Combine(_assetsDir, file ?? "");
-            if (string.IsNullOrEmpty(file) || !File.Exists(path))
-            {
-                _ctx.LogImportWarning($"Missing image '{path}'");
-                return null;
-            }
+            if (!string.IsNullOrEmpty(file) && File.Exists(path)) return path;
+            _ctx.LogImportWarning($"Missing image '{path}'");
+            return null;
+        }
 
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            tex.LoadImage(File.ReadAllBytes(path), false);
+        private RectTransform CreateImage(object e, RectTransform parent, Rect parentRect)
+        {
+            string path = ImagePath(e);
+            if (path == null) return null;
+            var pixels = PixelImage.Load(path);
             var rect = ReadRect(e);
             var designRect = rect;
             float scale = J.Num(e, "scale", _bakeScale);
             string background = J.Str(e, "background");
-            if (!string.IsNullOrEmpty(background)) CutBackground(tex, Path.Combine(_assetsDir, background));
+            if (!string.IsNullOrEmpty(background) && File.Exists(Path.Combine(_assetsDir, background)))
+                pixels.CutBackground(PixelImage.Load(Path.Combine(_assetsDir, background)));
 
-            if (trim && TryTrim(tex, out var cropped, out RectInt crop))
+            if (trimTransparentBorders)
             {
-                // crop is in texture pixels; layout is in document pixels with Y down. The texture covers exactly the rect,
-                // which can have a fractional size, so the scale is a little off the bake scale.
-                float sx = rect.width / tex.width, sy = rect.height / tex.height;
-                DestroyImmediate(tex);
-                tex = cropped;
-                rect = new Rect(rect.x + crop.x * sx, rect.y + crop.yMaxFromTop * sy, crop.width * sx, crop.height * sy);
+                // the crop is in pixels; layout is in document pixels. The image covers exactly the rect, which can have a
+                // fractional size, so the scale is a little off the bake scale.
+                float sx = rect.width / pixels.width, sy = rect.height / pixels.height;
+                pixels = pixels.Trimmed(out var crop);
+                rect = new Rect(rect.x + crop.x * sx, rect.y + crop.y * sy, crop.width * sx, crop.height * sy);
             }
 
             var anchor = Anchor.Read(e);
-            var border = kind == "bake" ? Slice(ref tex, e, designRect, rect, scale, anchor.cover) : Vector4.zero;
+            var border = Slice(ref pixels, e, designRect, rect, scale, anchor.cover);
+            pixels.FillTransparentColours();
+            int full = pixels.width;
+            if (reduceSmoothSprites && border == Vector4.zero) pixels = pixels.Reduced();
 
-            string id = J.Str(e, "id") ?? file;
-            tex.name = Path.GetFileNameWithoutExtension(file);
-            tex.wrapMode = TextureWrapMode.Clamp;
-            tex.filterMode = FilterMode.Bilinear;
-            var sprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f * scale, 0, SpriteMeshType.FullRect, border);
-            sprite.name = tex.name;
-            _ctx.AddObjectToAsset(Unique($"{kind}-tex-{id}"), tex);
-            _ctx.AddObjectToAsset(Unique($"{kind}-sprite-{id}"), sprite);
-
-            var rt = CreateRect(J.Str(e, "name", tex.name), parent, rect, parentRect, anchor);
+            string name = Path.GetFileNameWithoutExtension(path);
+            var rt = CreateRect(J.Str(e, "name", name), parent, rect, parentRect, anchor);
             var image = rt.gameObject.AddComponent<Image>();
-            image.sprite = sprite;
             image.type = border == Vector4.zero ? Image.Type.Simple : Image.Type.Sliced;
             image.raycastTarget = false;
             image.color = new Color(1, 1, 1, J.Num(e, "opacity", 1f));
             var material = BlendMaterial(J.Str(e, "blend", "Normal"));
             if (material != null) image.material = material;
+            _sprites.Add(new PendingSprite
+            {
+                image = image, pixels = pixels, border = border, id = J.Str(e, "id") ?? name, name = name,
+                pixelsPerUnit = 100f * scale * pixels.width / full, // "Set Native Size" keeps the size of the design
+            });
+            return rt;
+        }
+
+        // ------------------------------------------------------------------ atlases
+
+        private void BuildAtlases()
+        {
+            // identical sprites share their pixels; every element still gets a Sprite asset of its own, so references to it
+            // do not depend on the others
+            var unique = new List<PixelImage>();
+            var byHash = new Dictionary<int, List<int>>();
+            var indices = new int[_sprites.Count];
+            for (int s = 0; s < _sprites.Count; s++)
+            {
+                var pixels = _sprites[s].pixels;
+                int hash = pixels.ContentHash();
+                if (!byHash.TryGetValue(hash, out var candidates)) byHash[hash] = candidates = new List<int>();
+                int same = candidates.FindIndex(i => unique[i].SameAs(pixels));
+                if (same < 0)
+                {
+                    candidates.Add(unique.Count);
+                    indices[s] = unique.Count;
+                    unique.Add(pixels);
+                }
+                else
+                {
+                    indices[s] = candidates[same];
+                }
+            }
+
+            // cells with padding; a sprite alone on its page needs none, as the texture clamps
+            int padding = packAtlas && unique.Count > 1 ? AtlasPacker.Padding : 0;
+            var cells = unique.Select(p => new Vector2Int(AtlasPacker.AlignUp(p.width + padding * 2), AtlasPacker.AlignUp(p.height + padding * 2))).ToList();
+            var pages = AtlasPacker.Pack(cells, packAtlas ? Mathf.Clamp(maxAtlasSize, 256, 16384) : 0, out var places);
+
+            var textures = new List<Texture2D>();
+            for (int p = 0; p < pages.Count; p++)
+            {
+                var px = new Color32[pages[p].width * pages[p].height];
+                for (int i = 0; i < unique.Count; i++)
+                    if (places[i].page == p) AtlasPacker.Draw(px, pages[p].width, unique[i], new Vector2Int(places[i].x, places[i].y), cells[i], padding);
+                textures.Add(AddTexture("atlas-" + p, "Atlas " + (p + 1), new PixelImage(pages[p].width, pages[p].height, px), compression));
+            }
+
+            for (int s = 0; s < _sprites.Count; s++)
+            {
+                var pending = _sprites[s];
+                var place = places[indices[s]];
+                var sprite = Sprite.Create(textures[place.page], new Rect(place.x + padding, place.y + padding, pending.pixels.width, pending.pixels.height), new Vector2(0.5f, 0.5f),
+                    pending.pixelsPerUnit, 0, SpriteMeshType.FullRect, pending.border);
+                sprite.name = pending.name;
+                _ctx.AddObjectToAsset(Unique("bake-sprite-" + pending.id), sprite);
+                pending.image.sprite = sprite;
+            }
+            _sprites.Clear();
+        }
+
+        /// <summary>Adds a texture in the format of the build target, without a copy in main memory.</summary>
+        private Texture2D AddTexture(string identifier, string name, PixelImage pixels, TextureImporterCompression textureCompression)
+        {
+            _ = _ctx.selectedBuildTarget; // import again when the platform changes
+            var settings = new TextureGenerationSettings(TextureImporterType.Default)
+            {
+                assetPath = _ctx.assetPath,
+                enablePostProcessor = false,
+                sourceTextureInformation = new SourceTextureInformation { width = pixels.width, height = pixels.height, containsAlpha = true, hdr = false },
+            };
+            var s = settings.textureImporterSettings;
+            s.mipmapEnabled = false;
+            s.npotScale = TextureImporterNPOTScale.None;
+            s.readable = false;
+            s.sRGBTexture = true;
+            s.alphaSource = TextureImporterAlphaSource.FromInput;
+            s.alphaIsTransparency = false; // FillTransparentColours did that
+            s.wrapMode = TextureWrapMode.Clamp;
+            s.filterMode = FilterMode.Bilinear;
+            settings.platformSettings.maxTextureSize = 16384;
+            settings.platformSettings.format = TextureImporterFormat.Automatic;
+            settings.platformSettings.textureCompression = textureCompression;
+            settings.platformSettings.compressionQuality = (int)UnityEditor.TextureCompressionQuality.Best;
+
+            Texture2D texture;
+            using (var source = new NativeArray<Color32>(pixels.px, Allocator.Temp))
+            {
+                var output = TextureGenerator.GenerateTexture(settings, source);
+                texture = output.texture;
+                if (output.importWarnings != null)
+                    foreach (string warning in output.importWarnings) _ctx.LogImportWarning(warning);
+            }
+            if (texture == null)
+            {
+                _ctx.LogImportWarning($"The texture \"{name}\" could not be compressed for this platform; it is stored uncompressed.");
+                texture = new Texture2D(pixels.width, pixels.height, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                texture.SetPixels32(pixels.px);
+                texture.Apply(false, true);
+            }
+            texture.name = name;
+            _ctx.AddObjectToAsset(Unique(identifier), texture);
+            return texture;
+        }
+
+        private RectTransform CreateMockup(object e, RectTransform parent, Rect parentRect)
+        {
+            string path = ImagePath(e);
+            if (path == null) return null;
+            string name = Path.GetFileNameWithoutExtension(path);
+            AddTexture("mock-tex-" + name, name, PixelImage.Load(path), TextureImporterCompression.Uncompressed); // only for comparing, never in a build
+            var rt = CreateRect(J.Str(e, "name", name), parent, ReadRect(e), parentRect, Anchor.Read(e));
+            var picture = rt.gameObject.AddComponent<AffinityMockup>();
+            picture.SetPicture(AssetDatabase.AssetPathToGUID(_ctx.assetPath), name);
+            picture.raycastTarget = false;
+            var material = BlendMaterial("Normal");
+            if (material != null) picture.material = material;
             return rt;
         }
 
         // designRect: the sprite's rect in the file, which the borders refer to; rect: after trimming
-        private Vector4 Slice(ref Texture2D tex, object e, Rect designRect, Rect rect, float scale, bool cover)
+        private Vector4 Slice(ref PixelImage pixels, object e, Rect designRect, Rect rect, float scale, bool cover)
         {
             if (J.Has(e, "slice") && J.Obj(e, "slice") == null && !J.Bool(e, "slice")) return Vector4.zero; // [9slice:off]
             var given = J.Obj(e, "slice");
             if (given != null)
             {
-                return SpriteSlicer.AtBorders(ref tex, new Vector4(
+                return SpriteSlicer.AtBorders(ref pixels, new Vector4(
                     J.Num(given, "left") - (rect.xMin - designRect.xMin),
                     J.Num(given, "bottom") - (designRect.yMax - rect.yMax),
                     J.Num(given, "right") - (designRect.xMax - rect.xMax),
@@ -309,92 +449,10 @@ namespace AffinityUIExporter.Editor
             }
             bool requested = J.Bool(e, "slice");
             if (!requested && !sliceUniformSprites) return Vector4.zero;
-            var border = SpriteSlicer.Auto(ref tex, requested, cover);
+            var border = SpriteSlicer.Auto(ref pixels, requested, cover);
             if (requested && border == Vector4.zero && !cover)
                 _ctx.LogImportWarning($"[Affinity] {J.Str(e, "name")}: [9slice] found no uniform middle to stretch; give the borders, like [9slice:24]");
             return border;
-        }
-
-        /// <summary>A sprite that had to be baked together with the screen's background (below an Overlay-like layer) lies
-        /// on a sprite with that background alone. Where it shows nothing but the background it becomes transparent: the
-        /// background can then cover a screen of other proportions without a visible border around this sprite, and the
-        /// texture can be trimmed. Only areas connected to the image border are cut, so colours inside that happen to
-        /// match the background stay. Soft transitions (glows, shadows) fade out; the result differs from the original
-        /// by at most a quarter of <c>Fade</c>.</summary>
-        private void CutBackground(Texture2D tex, string backgroundPath)
-        {
-            const int Fade = 8; // difference from the background, in 1/255, at which a pixel is fully kept
-            if (!File.Exists(backgroundPath)) return;
-            var bg = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            bg.LoadImage(File.ReadAllBytes(backgroundPath), false);
-            if (bg.width == tex.width && bg.height == tex.height)
-            {
-                Color32[] a = tex.GetPixels32(), b = bg.GetPixels32();
-                int w = tex.width, h = tex.height;
-                var seen = new bool[a.Length];
-                var queue = new Stack<int>();
-                void Visit(int i)
-                {
-                    if (seen[i]) return;
-                    seen[i] = true;
-                    int d = Mathf.Max(Mathf.Abs(a[i].r - b[i].r), Mathf.Abs(a[i].g - b[i].g), Mathf.Abs(a[i].b - b[i].b));
-                    if (d >= Fade || b[i].a < 255) return;
-                    a[i].a = (byte)(255 * d / Fade);
-                    queue.Push(i);
-                }
-                for (int x = 0; x < w; x++) { Visit(x); Visit((h - 1) * w + x); }
-                for (int y = 0; y < h; y++) { Visit(y * w); Visit(y * w + w - 1); }
-                while (queue.Count > 0)
-                {
-                    int i = queue.Pop(), x = i % w;
-                    if (x > 0) Visit(i - 1);
-                    if (x < w - 1) Visit(i + 1);
-                    if (i >= w) Visit(i - w);
-                    if (i < a.Length - w) Visit(i + w);
-                }
-                if (tex.format != TextureFormat.RGBA32) tex.Reinitialize(w, h, TextureFormat.RGBA32, false); // an opaque PNG loads as RGB24
-                tex.SetPixels32(a);
-                tex.Apply(false, false);
-            }
-            DestroyImmediate(bg);
-        }
-
-        private struct RectInt
-        {
-            public int x, y, width, height, yMaxFromTop;
-        }
-
-        private static bool TryTrim(Texture2D tex, out Texture2D cropped, out RectInt crop)
-        {
-            cropped = null;
-            crop = default;
-            var px = tex.GetPixels32();
-            int w = tex.width, h = tex.height;
-            int minX = w, minY = h, maxX = -1, maxY = -1;
-            for (int y = 0; y < h; y++)
-            {
-                int row = y * w;
-                for (int x = 0; x < w; x++)
-                {
-                    if (px[row + x].a == 0) continue;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                }
-            }
-            if (maxX < 0) return false; // fully transparent: keep as is
-            int cw = maxX - minX + 1, ch = maxY - minY + 1;
-            if (cw == w && ch == h) return false;
-
-            var outPx = new Color32[cw * ch];
-            for (int y = 0; y < ch; y++) Array.Copy(px, (minY + y) * w + minX, outPx, y * cw, cw);
-            cropped = new Texture2D(cw, ch, TextureFormat.RGBA32, false);
-            cropped.SetPixels32(outPx);
-            cropped.Apply(false, false);
-            // texture rows go bottom-up; distance from the top edge is h - 1 - maxY
-            crop = new RectInt { x = minX, y = minY, width = cw, height = ch, yMaxFromTop = h - 1 - maxY };
-            return true;
         }
 
         // Every image gets an Affinity UI Exporter/Blend material (Normal included): the shader matches UI/Default and can

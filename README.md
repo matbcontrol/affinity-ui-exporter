@@ -5,6 +5,7 @@ Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity
 - **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
+- **Small textures**: the sprites of a screen share a compressed atlas, uniform middles are 9-sliced, and glows and gradients are stored smaller.
 - **Hierarchy and positions** follow the document. Every element carries a stable id (`AffinityNode.id`) that survives re-exports.
 - **Linear projects in URP** blend UI like Affinity does (in sRGB) with the included renderer feature.
 
@@ -88,7 +89,7 @@ draws a substitute, and the preview and any baked text use the wrong font. The e
 
 Options (the dialog, `--set key=value`, or `CONFIG` at the top of the script): `outputFolder`, `exportName` (folder
 name, and the screen name of a document without artboards), `artboards` (names of the artboards to export; all by
-default), `bakeScale`, `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
+default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not.
@@ -195,6 +196,34 @@ document (two artboards: a screen and a popup) into the project and creates a pr
 `affinity/samples/create-demo-screen.js`, which
 builds the same document in Affinity (font: Roboto), so you can also try the whole round trip yourself.
 
+### Textures
+
+All sprites of a screen are packed into one atlas (more when they do not fit), so neighbouring images with the same blend mode can
+share a batch. The settings are in the Inspector of the `.affui` file:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Compression** | High Quality | Desktop: BC7. Mobile: ASTC 4x4, or ETC2 when that is the format in **Player Settings → Texture compression format**. WebGL: DXT5 or ASTC, as in the build settings. Normal Quality is DXT5 or ASTC 6x6 |
+| **Pack Atlas** | on | off: a texture per sprite |
+| **Max Atlas Size** | 4096 | larger screens get several atlases, larger sprites a texture of their own |
+| **Reduce Smooth Sprites** | on | glows, soft shadows and gradients are stored at a half to an eighth of their size when the difference stays within 2/255 |
+
+To change the defaults for a project, add a preset of the importer to the **Preset Manager**.
+
+Two 3840×2160 screens as examples, sizes in the player:
+
+| | Uncompressed sprites | Atlas, BC7 | Exported at 0.5x |
+|---|---|---|---|
+| Choice screen with painted cards | 32 MB | 6.1 MB | 1.6 MB |
+| Battle HUD | 5.5 MB | 1.3 MB | 0.4 MB |
+
+Export at **0.5x** (the sprite scale in the dialog) when a 4K design is for a game that runs at 1080p: Affinity renders the
+sprites at that size from the original layers.
+
+The mock-up picture is only drawn in the editor, and prefabs do not reference it, so it is not part of builds. Keep the
+`.affui` files themselves out of `Resources` folders: Unity would include everything in them. Put the prefab or its variant
+there instead.
+
 ### Linear colour space and URP
 
 Affinity blends layers in sRGB. In a Linear project Unity blends in linear space, so translucent and additive UI (glows,
@@ -231,7 +260,7 @@ projects the feature does nothing.
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
 - Tested on Windows only.
 
-Planned: texture compression and atlases, symbols as nested prefabs, live vector shapes, macOS.
+Planned: symbols as nested prefabs, live vector shapes, macOS.
 
 ## Tests
 

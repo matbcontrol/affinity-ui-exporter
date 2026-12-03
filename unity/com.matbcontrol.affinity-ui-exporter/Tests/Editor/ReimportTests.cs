@@ -186,7 +186,7 @@ namespace AffinityUIExporter.Editor.Tests
         {
             var image = Node(Variant, "Panel shade").GetComponent<Image>();
             Assert.That(image.type, Is.EqualTo(Image.Type.Simple));
-            Assert.That(image.sprite.texture.width, Is.EqualTo(1040));
+            Assert.That(image.sprite.rect.width, Is.EqualTo(1040));
         }
 
         [Test]

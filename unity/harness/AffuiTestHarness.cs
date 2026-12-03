@@ -70,6 +70,8 @@ public static class AffuiTestHarness
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffinityUIExporter.Editor.AffuiPrefabSync.PrefabPathFor(assetPath));
                 if (prefab == null) throw new Exception("Import produced no prefab for " + assetPath);
                 File.WriteAllText(Path.Combine(outDir, screen + "_hierarchy.txt"), Dump(prefab.transform, 0), Encoding.UTF8);
+                foreach (var t in prefab.GetComponentsInChildren<Image>(true).Where(i => i.sprite != null).Select(i => i.sprite.texture).Distinct())
+                    Debug.Log($"[harness] {screen} {t.name}: {t.width}x{t.height} {t.format} {UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(t) / 1024} KB, {prefab.GetComponentsInChildren<Image>(true).Count(i => i.sprite != null && i.sprite.texture == t)} images");
                 var design = AssetDatabase.LoadAssetAtPath<AffinityUIExporter.Editor.AffuiScreen>(assetPath).size;
                 Render(prefab, design, design, Path.Combine(outDir, screen + "_with_mock.png"), true);
                 Render(prefab, design, design, Path.Combine(outDir, screen + "_ui_only.png"), false);
@@ -112,7 +114,7 @@ public static class AffuiTestHarness
         foreach (var c in t.GetComponents<Component>())
             if (!(c is Transform)) sb.Append(' ').Append(c.GetType().Name);
         var image = t.GetComponent<Image>();
-        if (image != null && image.sprite != null) sb.Append($" tex={image.sprite.texture.width}x{image.sprite.texture.height} {image.type} border={image.sprite.border}");
+        if (image != null && image.sprite != null) sb.Append($" sprite={image.sprite.rect.width}x{image.sprite.rect.height} {image.type} border={image.sprite.border} on {image.sprite.texture.name}");
         var tmp = t.GetComponent<TMP_Text>();
         if (tmp != null) sb.Append($" font={(tmp.font ? tmp.font.name : "null")} size={tmp.fontSize} align={tmp.alignment} mat={(tmp.fontSharedMaterial ? tmp.fontSharedMaterial.name : "null")}");
         sb.AppendLine();

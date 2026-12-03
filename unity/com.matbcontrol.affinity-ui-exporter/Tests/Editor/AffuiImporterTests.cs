@@ -38,6 +38,12 @@ namespace AffinityUIExporter.Editor.Tests
             foreach (string path in Directory.GetFiles(Path.GetDirectoryName(lastImported), "*.affui").OrderBy(p => p))
             {
                 string assetPath = path.Replace('\\', '/');
+                // pixels are compared here; AtlasTests check the compressed textures of the default settings
+                var importer = (AffuiImporter)AssetImporter.GetAtPath(assetPath);
+                importer.compression = TextureImporterCompression.Uncompressed;
+                importer.reduceSmoothSprites = false;
+                EditorUtility.SetDirty(importer); // otherwise the settings are not written
+                importer.SaveAndReimport();
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AffuiPrefabSync.PrefabPathFor(assetPath));
                 Assert.That(prefab, Is.Not.Null, "the importer produced no prefab for " + assetPath);
                 _screens.Add(new Screen
@@ -236,9 +242,9 @@ namespace AffinityUIExporter.Editor.Tests
             var s = ScreenNamed("DemoScreen");
             var e = ElementsOfKind(s, "bake").Single(b => J.Str(b, "background") != null);
             Assert.That(DesignRect(e).size, Is.EqualTo(DesignSize(s)), "the file has a render of the whole screen");
-            var tex = s.nodesById[J.Str(e, "id")].GetComponent<Image>().sprite.texture;
+            var tex = AtlasTests.Read(s.nodesById[J.Str(e, "id")].GetComponent<Image>().sprite);
             Assert.That(tex.width, Is.LessThan(1400), "trimmed to the panel, its shadow and the light");
-            var pixels = tex.GetPixels32();
+            var pixels = tex.px;
             Assert.That(pixels[0].a, Is.LessThan(32), "the corner shows only the background");
             Assert.That(pixels[tex.height / 2 * tex.width + tex.width / 2].a, Is.EqualTo(255), "the panel is kept");
         }
@@ -267,7 +273,7 @@ namespace AffinityUIExporter.Editor.Tests
                         int w = Mathf.RoundToInt(r.width), h = Mathf.RoundToInt(r.height);
                         int x0 = Mathf.RoundToInt(r.x - full.x), y0 = Mathf.RoundToInt(full.yMax - r.yMax);
                         var expected = original.GetPixels32();
-                        var actual = SpriteSlicerTests.Expand(sprite.texture, sprite.border, w, h);
+                        var actual = SpriteSlicerTests.Expand(AtlasTests.Read(sprite), sprite.border, w, h);
                         for (int y = 0; y < h; y++)
                             for (int x = 0; x < w; x++)
                             {

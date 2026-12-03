@@ -1,6 +1,5 @@
 using System;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace AffinityUIExporter.Editor
 {
@@ -21,15 +20,15 @@ namespace AffinityUIExporter.Editor
             public int Length => to - from;
         }
 
-        /// <summary>Slices a sprite by its uniform middle. Replaces the texture when it gets smaller; returns the borders
-        /// in texture pixels (left, bottom, right, top), zero when the sprite needs none.</summary>
+        /// <summary>Slices a sprite by its uniform middle. Replaces the image when it gets smaller; returns the borders in
+        /// pixels (left, bottom, right, top), zero when the sprite needs none.</summary>
         /// <param name="requested">the designer asked for slicing: accept uniform ranges of any size</param>
         /// <param name="scalesAsWhole">the element is only ever scaled (a background that covers the screen): cut uniform
         /// axes, but add no borders</param>
-        public static Vector4 Auto(ref Texture2D tex, bool requested, bool scalesAsWhole)
+        public static Vector4 Auto(ref PixelImage image, bool requested, bool scalesAsWhole)
         {
-            int w = tex.width, h = tex.height;
-            var px = tex.GetPixels32();
+            int w = image.width, h = image.height;
+            var px = image.px;
             Range cols = LongestUniform(px, w, h, true), rows = LongestUniform(px, w, h, false);
 
             bool useCols, useRows;
@@ -55,21 +54,21 @@ namespace AffinityUIExporter.Editor
             var border = Vector4.zero;
             if (useCols && cols.Length < w) { border.x = cols.from + 1; border.z = w - cols.to + 1; }
             if (useRows && rows.Length < h) { border.y = rows.from + 1; border.w = h - rows.to + 1; }
-            Cut(ref tex, px, useCols ? cols : default, useRows ? rows : default);
+            Cut(ref image, useCols ? cols : default, useRows ? rows : default);
             return border;
         }
 
-        /// <summary>Slices a sprite at the given borders (left, bottom, right, top; texture pixels). The middle is cut
+        /// <summary>Slices a sprite at the given borders (left, bottom, right, top; pixels). The middle is cut
         /// out where it is uniform, and kept otherwise.</summary>
-        public static Vector4 AtBorders(ref Texture2D tex, Vector4 border)
+        public static Vector4 AtBorders(ref PixelImage image, Vector4 border)
         {
-            int w = tex.width, h = tex.height;
+            int w = image.width, h = image.height;
             Clamp(ref border.x, ref border.z, w);
             Clamp(ref border.y, ref border.w, h);
-            var px = tex.GetPixels32();
+            var px = image.px;
             var cols = new Range { from = (int)border.x, to = w - (int)border.z };
             var rows = new Range { from = (int)border.y, to = h - (int)border.w };
-            Cut(ref tex, px, IsUniform(px, w, h, true, cols) ? cols : default, IsUniform(px, w, h, false, rows) ? rows : default);
+            Cut(ref image, IsUniform(px, w, h, true, cols) ? cols : default, IsUniform(px, w, h, false, rows) ? rows : default);
             return border;
         }
 
@@ -121,11 +120,12 @@ namespace AffinityUIExporter.Editor
             return true;
         }
 
-        private static void Cut(ref Texture2D tex, Color32[] px, Range cols, Range rows)
+        private static void Cut(ref PixelImage image, Range cols, Range rows)
         {
             int cutX = Math.Max(0, cols.Length - Kept), cutY = Math.Max(0, rows.Length - Kept);
             if (cutX == 0 && cutY == 0) return;
-            int w = tex.width, newW = w - cutX, newH = tex.height - cutY;
+            var px = image.px;
+            int w = image.width, newW = w - cutX, newH = image.height - cutY;
             int firstX = cols.from + Kept / 2, firstY = rows.from + Kept / 2; // first removed column and row
             var result = new Color32[newW * newH];
             for (int y = 0; y < newH; y++)
@@ -139,10 +139,7 @@ namespace AffinityUIExporter.Editor
                 Array.Copy(px, src, result, dst, firstX);
                 Array.Copy(px, src + firstX + cutX, result, dst + firstX, newW - firstX);
             }
-            Object.DestroyImmediate(tex);
-            tex = new Texture2D(newW, newH, TextureFormat.RGBA32, false);
-            tex.SetPixels32(result);
-            tex.Apply(false, false);
+            image = new PixelImage(newW, newH, result);
         }
     }
 }
