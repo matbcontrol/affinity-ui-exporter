@@ -298,6 +298,22 @@ if (doc) {
     for (let i = 0; i < 3; i++) shape('Slot ' + (i + 1), roundedRect(72, 72, 14), [170 + i * 84, H - 150, 72, 72], solid(rgba(20, 24, 46, 220)), slots);
   });
 
+  // Three rewards are instances of one prefab: other colours, texts and a check mark that only one of them shows.
+  const reward = (name, [x, y], colour, amount, done, parent) => {
+    const c = parent ? add(ContainerNodeDefinition.create(name), parent) : container(name);
+    const bg = shape('Reward background', roundedRect(250, 96, 20), [x, y, 250, 96], solid(rgba(44, 50, 92)), c);
+    outerShadow(bg, { radius: 8, offset: 4, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.5 });
+    shape('Reward icon', ShapeEllipse.create(), [x + 18, y + 18, 60, 60], solid(colour), c);
+    artText('Reward amount', [{ text: amount, size: 34, bold: true, colour: rgba(255, 244, 214) }], [x + 98, y + 60], {}, c);
+    const check = shape('Reward check', ShapeEllipse.create(), [x + 206, y + 34, 28, 28], solid(rgba(110, 220, 150)), c);
+    if (!done) hide(check);
+  };
+  step('rewards [prefab] (instances of one prefab)', () => {
+    reward('Reward 1 [prefab]', [110, 320], rgba(255, 200, 70), '250', true);
+    reward('Reward 2 [prefab]', [110, 436], rgba(110, 190, 255), '12', false);
+    reward('Reward 3 [prefab]', [110, 552], rgba(230, 60, 90), '1 x', false);
+  });
+
   step('HUD (group spread over the screen)', () => {
     const hud = container('HUD');
     const coins = add(ContainerNodeDefinition.create('Coins'), hud);
@@ -327,6 +343,10 @@ if (doc) {
     const box = { x: px + 80, y: py + 70, width: 800, height: 460 };
     const n = shape('Popup panel [9slice:28]', roundedRect(800, 460, 28), [box.x, box.y, 800, 460], gradient([[rgba(54, 60, 112), 0], [rgba(30, 34, 64), 1]], box));
     outerShadow(n, { radius: 30, offset: 12, angleDeg: 90, colour: rgba(0, 0, 0, 255), opacity: 0.6 });
+  });
+
+  step('popup reward [prefab] (the same prefab on another screen)', () => {
+    reward('Daily reward [prefab:Reward]', [px + 590, py + 320], rgba(200, 120, 255), '3 x', false);
   });
 
   step('popup title', () => {

@@ -286,7 +286,7 @@ namespace AffinityUIExporter.Editor.Tests
                     }
                     Object.DestroyImmediate(original);
                 }
-            Assert.That(sliced, Is.EquivalentTo(new[] { "Panel shade", "Button background", "Coins background + Coin", "Bottom bar", "Slot 1", "Slot 2", "Slot 3", "Popup panel", "OK button background" }));
+            Assert.That(sliced.Distinct(), Is.EquivalentTo(new[] { "Reward background", "Panel shade", "Button background", "Coins background + Coin", "Bottom bar", "Slot 1", "Slot 2", "Slot 3", "Popup panel", "OK button background" }));
         }
 
         [Test]

@@ -16,6 +16,7 @@ The spark behind the title is an Add layer over a bright area, one of the known 
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
 - **Buttons and bars** come out working when the designer tags them, with hover, pressed and disabled looks from the design (since 1.1).
+- **Repeated groups** like slots and cards become instances of one nested prefab, also across screens (since 1.1).
 - **Small textures**: the sprites of a screen share a compressed atlas, uniform middles are 9-sliced, and glows and gradients are stored smaller.
 - **Hierarchy and positions** follow the document. Every element carries a stable id (`AffinityNode.id`) that survives re-exports.
 - **Linear projects in URP** blend UI like Affinity does (in sRGB) with the included renderer feature.
@@ -131,6 +132,7 @@ also switched off and on again during the export. Each such change is a step in 
 | `[stretch]`, `[stretch:x]`, `[stretch:y]` | keeps its margins to both sides and changes its size with the parent |
 | `[9slice:24]`, `[9slice:24,16]`, `[9slice:8,16,24,16]` | own sprite with these borders, in document pixels from the edges of the shape (all sides; horizontal and vertical; left, top, right, bottom) |
 | `[9slice]`, `[9slice:off]` | own sprite with borders found automatically; own sprite that is never sliced |
+| `[prefab]`, `[prefab:Name]`, `[prefab:Name,main]` | on repeated groups: instances of one prefab, see [Repeated groups as nested prefabs](#repeated-groups-as-nested-prefabs) (since 1.1) |
 | `[button]` | on a group or a single layer: a button, see [Buttons and bars](#buttons-and-bars) (since 1.1) |
 | `[normal]`, `[hover]`, `[pressed]`, `[selected]`, `[disabled]` | on layers directly inside a `[button]` group: its states |
 | `[fill:left]`, `[fill:right]`, `[fill:top]`, `[fill:bottom]`, `[fill:radial]` | a bar that grows from this side, or a timer that turns clockwise from the top; `[fill:left,70%]` sets the first value (since 1.1) |
@@ -171,6 +173,22 @@ hpBar.GetComponent<AffinityFill>().value = hp / maxHp;
 
 `AffinityFill` sits next to a filled `Image`. It counts from the edges of the shape, so a glow around the bar does not shift the value.
 It can be animated, too.
+
+### Repeated groups as nested prefabs
+
+New in 1.1. Tag the groups that repeat, like the slots of an inventory or the cards of a shop: `Slot 1 [prefab]`, `Slot 2 [prefab]`, ... Their
+common name is the name of the prefab; write `[prefab:Slot]` when the groups have other names. Groups with the same name are instances
+of `Components/Slot.prefab` next to the screens, on all artboards of the document.
+
+- The first group in the document defines the prefab, or the one tagged `[prefab:Slot,main]`. The others only store what differs: texts,
+  pictures, positions, hidden layers.
+- Every layer directly in the group becomes an object, so that all instances have the same parts. Put decoration that belongs together
+  into a group inside.
+- Hidden layers are exported as inactive objects. A check mark or a lock can be hidden in most slots and visible in one.
+- All groups need the same layers in the same order. One that has others becomes plain objects, and Unity says so on import.
+
+Programmers add scripts and objects to `Components/Slot.prefab`, and all instances have them. New exports keep them, also when the designer
+deletes the first group. Pictures, texts and layout of that prefab come from the design; change them in a variant of the screen.
 
 ### Screens of other sizes and proportions
 
@@ -318,8 +336,6 @@ projects the feature does nothing.
 - URP gamma UI: Screen and Multiply directly over the 3D scene (with no UI background under them) are approximated;
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
 - Tested on Windows only. Please tell how it works on macOS.
-
-Planned: nested prefabs for repeated groups.
 
 ## Contributing
 

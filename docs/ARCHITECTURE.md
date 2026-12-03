@@ -132,6 +132,15 @@ own; inside a group with effects or masks the tags are ignored and reported.
 - **`[fill:...]`**: a sprite alone, never sliced, with the box of the shape without its effects.
 - Hidden layers are shown while the pictures are rendered. The SDK tells their boxes, but draws them empty.
 
+### Nested prefabs
+
+`collectComponents` looks for groups with a `[prefab]` tag on all exported screens, before anything is written, and picks the one that
+defines each prefab. The SDK documentation has nothing about Affinity's own symbols, so a tag is the only way.
+
+All instances must come out with the same objects, whatever lies around them. Inside such a group every layer is an element, glows with
+Screen or Add are always separate, and hidden layers are shown during the export and written with `hidden`. They are shown in one command
+as far as possible, because Affinity draws an open document again after every command. The preview is rendered without them.
+
 ### Gradient text
 
 Colour and gradient overlays have blend modes, opacities and their own coordinate systems. The exporter does not recompute them:
@@ -181,7 +190,7 @@ it the element keeps its distance to the parent's top-left corner.
 **Elements** (`kind` decides the shape):
 
 ```jsonc
-// container
+// container; optional "prefab": { "name": "Slot", "main": true }: an instance of this prefab, main: the group that defines it
 { "kind": "group", "id": "u6bf1daefa13a", "name": "...", "rect": Rect, "opacity": 1, "children": [ Element, ... ] }
 
 // sprite rendered by Affinity
@@ -220,6 +229,8 @@ it the element keeps its distance to the parent's top-left corner.
                                              // size away from the letters
 ```
 
+Every element can have `"hidden": true`: a layer that the design hides inside a `prefab` group; the object is inactive.
+
 Every element can have `"button": { "target": "<id>", "hit": Rect }`: the element is a button, target is the sprite or text that reacts
 (itself or an element inside), and hit is the area for the pointer. Without `hit` it is the whole target.
 
@@ -237,6 +248,21 @@ ignored): a renamed or regrouped layer would get new file ids and drop the overr
 prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
 ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
 `CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+
+**Nested prefabs.** A group with `prefab` is an instance of `Components/<Name>.prefab` in the folder of the screens. `AffuiPrefabSync` first
+updates these prefabs from the groups that define them, inner ones before outer ones, like it updates a screen. Then it writes the screens:
+
+- An instance gets overrides only for properties that differ between its own group and the defining group **in the templates**, not for
+  what differs from the prefab. So changes that programmers made in the prefab reach the instances, and properties that became equal in
+  the design lose their override. Two sprites are equal when they show the same part of the same atlas.
+- `AffinityNode.id` is always an override, so code finds the elements of every instance.
+- When the structure differs (other objects, components or order), the group becomes plain objects and the console says why.
+- When another group defines the prefab, because the first one was deleted, the prefab keeps its objects and takes over the new ids.
+  `AffinityNode.definedIn` remembers the screen that defined it last.
+- Screens that were not imported again are written again when a prefab they use has changed: their groups keep the look of the design.
+
+Importing the same files again does not change the prefabs. The tests compare them byte by byte, because every difference would be a change
+in version control.
 
 Template contents:
 

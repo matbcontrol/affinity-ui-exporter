@@ -32,7 +32,7 @@ public static class PackageCheck
         Finish(() =>
         {
             var prefabs = AssetDatabase.FindAssets("t:Prefab", new[] { "Assets/Samples" }).Select(AssetDatabase.GUIDToAssetPath).ToList();
-            if (prefabs.Count != 2) throw new Exception($"{prefabs.Count} prefabs instead of 2");
+            if (prefabs.Count != 3) throw new Exception($"{prefabs.Count} prefabs instead of two screens and one component");
             foreach (string path in prefabs)
             {
                 var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);

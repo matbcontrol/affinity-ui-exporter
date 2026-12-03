@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 
 ### Added
 
+- `[prefab]`: repeated groups become instances of a nested prefab in the `Components` folder, on all screens of a document. Instances only
+  store what differs in the design, and hidden layers in them are inactive objects.
 - `[button]`: groups and layers become Unity buttons. `[hover]`, `[pressed]`, `[selected]` and `[disabled]` layers, also hidden ones, are
   their states.
 - `[fill:left]`, `[fill:right]`, `[fill:top]`, `[fill:bottom]` and `[fill:radial]`: bars and timers with one value from 0 to 1

@@ -28,7 +28,8 @@
 // [9slice:24], [9slice:24,16], [9slice:left,top,right,bottom] own sprite with fixed corners and edges, [9slice:off] own
 // sprite without; [split] on a group: every layer in it becomes an object of its own; [button] a button, with the layers
 // [normal], [hover], [pressed], [selected] and [disabled] in its group as states (they can be hidden); [fill:left],
-// [fill:right], [fill:top], [fill:bottom], [fill:radial] a bar or a timer, drawn full, [fill:left,70%] with a first value.
+// [fill:right], [fill:top], [fill:bottom], [fill:radial] a bar or a timer, drawn full, [fill:left,70%] with a first value;
+// [prefab] or [prefab:Name] on repeated groups: instances of one prefab, [prefab:Name,main] on the one that defines it.
 //
 // Never saves or closes the document and never edits geometry; layers hidden and effects changed for a moment during an
 // export are restored, and so is the selection.
@@ -510,12 +511,12 @@ function isLiveText(node) {
   return tags.live || liveTextBlockers(node).length === 0;
 }
 
-// Layers inside a group that become buttons, states of a button, or bars: they need objects of their own.
+// Layers inside a group that become buttons, states of a button, bars or nested prefabs: they need objects of their own.
 function controlsIn(group) {
   return children(group).flatMap((n) => {
     const tags = tagsOf(n), bar = tags.fill !== undefined && !tags.mock;
     if (safe(() => n.isVisible, true) === false && !bar && !(stateOf(n) && tagsOf(group).button !== undefined)) return [];
-    if (bar || tags.button !== undefined || (stateOf(n) && tagsOf(group).button !== undefined)) return [n];
+    if (bar || tags.button !== undefined || componentOf(n) || (stateOf(n) && tagsOf(group).button !== undefined)) return [n];
     return isGroup(n) && !tags.bake && !tags.mock ? controlsIn(n) : [];
   });
 }
@@ -635,7 +636,8 @@ function measureLook(effect, cover) {
   return effectLook(effect, samples);
 }
 
-const lightsBelow = (node, cover) => blendedEffects(node).filter((e) => LIGHT_BLENDS.has(e.blend) && lookOf(e, cover).differs);
+// In a component all instances need the same sprites, whatever lies below them.
+const lightsBelow = (node, cover) => blendedEffects(node).filter((e) => LIGHT_BLENDS.has(e.blend) && (inComponent ? !looksNormal(e) : lookOf(e, cover).differs));
 
 // effects that have sprites of their own: node id -> effects
 const separated = new Map();
@@ -727,6 +729,50 @@ const hitBox = (nodes) => boxIn(screenAreaBox(), nodes);
 function normalLayer(button) {
   const layers = visibleLayers(children(button)).filter((n) => !stateOf(n) && !tagsOf(n).mock);
   return layers.find((n) => tagsOf(n).normal !== undefined) || layers.find((n) => !isText(n) || !isLiveText(n)) || null;
+}
+
+// ---------------------------------------------------------------- nested prefabs
+
+// Groups with the same [prefab] name are instances of one prefab: node id -> { name, main }. The first group in the document
+// defines it, or the one tagged main.
+const components = new Map();
+let inComponent = 0; // > 0 while the layers of such a group are walked
+
+function collectComponents(roots) {
+  components.clear();
+  const byName = new Map();
+  (function walk(list, inside) {
+    for (const n of list) {
+      const tags = tagsOf(n);
+      if ((safe(() => n.isVisible, true) === false && !inside) || tags.mock || tags.bake) continue;
+      if (tags.prefab !== undefined) {
+        const component = parsePrefabTag(tags.prefab, cleanName(n));
+        component.name = component.name.replace(/[\/:*?"<>|]+/g, '_'); // the name of the prefab file
+        if (!isGroup(n)) component.problem = 'the [prefab] tag works on groups; it is ignored here';
+        else if (groupIsSplittable(n).length) component.problem = `the [prefab] tag is ignored, because the group has ${groupIsSplittable(n).join(', ')}`;
+        components.set(String(n.nodeId), component);
+        if (!component.problem) byName.set(component.name, (byName.get(component.name) || []).concat(component));
+      }
+      if (isGroup(n)) walk(children(n), inside || tags.prefab !== undefined);
+    }
+  })(roots, false);
+  for (const list of byName.values()) {
+    const main = list.find((c) => c.main) || list[0];
+    for (const c of list) c.main = c === main;
+  }
+}
+
+const componentOf = (node) => { const c = components.get(String(node.nodeId)); return c && !c.problem ? c : null; };
+
+// Hidden layers of a component become inactive objects: instances that show other layers have the same structure then.
+const inactive = new Set(), shownLayers = [];
+const hiddenParts = (container) => children(container).filter((n) => safe(() => n.isVisible, true) === false && !tagsOf(n).mock && tagsOf(n).fill === undefined &&
+  !(stateOf(n) && tagsOf(container).button !== undefined) && exactBox(n));
+function showParts(doc, nodes) {
+  if (!nodes.length) return;
+  doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, nodes), true));
+  shownLayers.push(...nodes);
+  for (const n of nodes) { inactive.add(String(n.nodeId)); offstage.add(String(n.nodeId)); }
 }
 
 function groupIsSplittable(node) {
@@ -830,6 +876,15 @@ function parseFillTag(value) {
   const rest = words.filter((w) => w !== from);
   if (!from || rest.length > 1 || (rest.length && !/^\d+(\.\d+)?%?$/.test(rest[0]))) return null;
   return { from, value: rest.length ? Math.min(1, parseFloat(rest[0]) / 100) : 1 };
+}
+
+// [prefab], [prefab:Name], [prefab:main], [prefab:Name,main] -> { name, main }. Without a name the groups "Slot 1", "Slot 2" and
+// "Slot copy" are all a "Slot".
+function parsePrefabTag(value, layerName) {
+  const words = value === true ? [] : String(value).split(',').map((w) => w.trim()).filter(Boolean);
+  const main = words.some((w) => w.toLowerCase() === 'main');
+  const given = words.find((w) => w.toLowerCase() !== 'main');
+  return { name: given || layerName.replace(/(\s*(\(\d+\)|#?\d+|copy|копия))+$/i, '').trim() || layerName, main };
 }
 
 // How a state of a button relates to its normal look. samples: { normal, state } opacities on a grid, 0 to 1.
@@ -1390,7 +1445,8 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     run = null;
   };
 
-  const splitAll = !isScreenRoot && !!tagsOf(container).split;
+  const splitAll = !isScreenRoot && (!!tagsOf(container).split || !!componentOf(container));
+  if (inComponent) showParts(screen.doc, hiddenParts(container));
   const isButton = !isScreenRoot && tagsOf(container).button !== undefined;
   const states = isButton ? children(container).filter((n) => stateOf(n) && exactBox(n)) : [];
   const normal = isButton ? normalLayer(container) : null;
@@ -1422,11 +1478,13 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       continue;
     }
     if (!exactBox(node) && !isGroup(node)) continue; // empty layers (e.g. 0x0 adjustments)
+    if (tags.prefab !== undefined && (components.get(String(node.nodeId)) || {}).problem) warn(node, components.get(String(node.nodeId)).problem);
 
     if (isText(node) && isLiveText(node)) {
       flush();
       const textEntry = textNode(node, idFor(node));
       if (tags.button !== undefined) textEntry.button = { target: textEntry.id };
+      if (inactive.has(String(node.nodeId))) textEntry.hidden = true;
       entryNodes.set(textEntry, [node]);
       out.push(textEntry);
       continue;
@@ -1435,7 +1493,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       warn(node, `text baked to keep its look (${liveTextBlockers(node).join(', ')}); tag the layer [live] if code must change it`, 'info');
     }
 
-    if (isGroup(node) && tags.fill === undefined && (tags.split || tags.button !== undefined || controlsIn(node).length || containsLive(node) || blendsThrough(node, run && !run.blend ? run.nodes.filter((n) => !coversScreen(n)) : []))) {
+    if (isGroup(node) && tags.fill === undefined && (tags.split || componentOf(node) || tags.button !== undefined || controlsIn(node).length || containsLive(node) || blendsThrough(node, run && !run.blend ? run.nodes.filter((n) => !coversScreen(n)) : []))) {
       const blockers = groupIsSplittable(node);
       if (!blockers.length) {
         if (tags['9slice'] !== undefined) warn(node, 'the [9slice] tag works on sprites: put it on the background layer inside this group');
@@ -1443,8 +1501,15 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
         const group = { kind: 'group', id: idFor(node), name: cleanName(node), opacity: safe(() => node.globalOpacity, 1), children: [] };
         const box = area && exactBox(node);
         const resizes = box && groupResizes(node, group.id, area);
+        const component = componentOf(node);
+        if (component) {
+          group.prefab = { name: component.name, main: component.main };
+          inComponent++;
+        }
         const button = walkContainer(node, group.children, depth + 1, false, resizes ? { x: box.x, y: box.y, width: box.width, height: box.height, resizes } : null);
+        if (component) inComponent--;
         if (button) group.button = button;
+        if (inactive.has(String(node.nodeId))) group.hidden = true;
         entryNodes.set(group, [node]);
         out.push(group);
         continue;
@@ -1676,7 +1741,26 @@ function describeControl(r) {
   if (tagged('button')) r.entry.button = { target: r.entry.id };
 }
 
+// Layers of components that are hidden in the design are shown until the screen is written.
 function exportScreen(doc, dir, name) {
+  screen.doc = doc;
+  try {
+    const groups = [];
+    (function find(list) {
+      for (const n of list) {
+        if (safe(() => n.isVisible, true) === false || !isGroup(n)) continue;
+        if (componentOf(n)) groups.push(n);
+        find(children(n));
+      }
+    })(children(screen.root));
+    showParts(doc, groups.flatMap(hiddenParts)); // one command for most of them, because Affinity draws the document after each
+    return writeScreen(doc, dir, name);
+  } finally {
+    if (shownLayers.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, shownLayers.splice(0)), false));
+  }
+}
+
+function writeScreen(doc, dir, name) {
   const assets = dir + '/' + name + '_assets~';
   // start from an empty assets folder so renamed runs do not leave stale sprites behind
   if (safe(() => FileSystemApi.exists(assets), false)) FileSystemApi.removeAll(assets);
@@ -1775,6 +1859,7 @@ function exportScreen(doc, dir, name) {
     }
     if (!r.background) r.entry.slice = sliceOf(r.nodes, rect);
     if (!r.background && !r.effect) describeControl(r);
+    if (r.nodes.every((n) => inactive.has(String(n.nodeId)))) r.entry.hidden = true;
     Object.assign(r.entry, { rect, image: file, scale: CONFIG.bakeScale, box: r.background ? rect : boxIn(screenAreaBox(), r.nodes) });
   }
   // the area that the pointer hits, for every graphic a button reacts with
@@ -1807,10 +1892,15 @@ function exportScreen(doc, dir, name) {
     mockEntries.push({ name, rect, image: file, scale: CONFIG.bakeScale });
   }
   if (CONFIG.exportPreview) {
-    doc.selection = null;
-    const opts = FileExportOptions.createWithPresetName('PNG');
-    const size = screenPixels();
-    doc.export(assets + '/_preview.png', opts, screenArea(), size);
+    const preview = () => {
+      doc.selection = null;
+      doc.export(assets + '/_preview.png', FileExportOptions.createWithPresetName('PNG'), screenArea(), screenPixels());
+    };
+    if (shownLayers.length) {
+      const setVisible = (visible) => doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, shownLayers), visible));
+      setVisible(false);
+      try { preview(); } finally { setVisible(true); }
+    } else preview();
   }
 
   const fonts = [...fontsUsed.values()].map((f) => Object.assign(f, { installed: isFontInstalled(f.ps) }));
@@ -1948,6 +2038,7 @@ function main() {
     return { ok: false, error: `cannot write to ${dir} (${e && e.message ? e.message : e}). ${hint}` };
   }
 
+  collectComponents(artboards.length ? wanted.flatMap(children) : children(spread));
   const screens = [];
   // layers lying on the pasteboard next to artboards belong to no screen
   const outsideArtboards = artboards.length ? children(spread).filter((n) => !isArtboard(n) && safe(() => n.isVisible, true) !== false).map(cleanName) : [];

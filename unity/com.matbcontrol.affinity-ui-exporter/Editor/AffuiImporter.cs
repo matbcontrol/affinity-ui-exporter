@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(18, "affui")]
+    [ScriptedImporter(19, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -196,6 +196,14 @@ namespace AffinityUIExporter.Editor
                 var marker = rt.gameObject.AddComponent<AffinityNode>();
                 marker.id = J.Str(e, "id");
                 marker.kind = kind;
+                if (J.Bool(e, "hidden")) rt.gameObject.SetActive(false);
+                var component = J.Obj(e, "prefab");
+                if (component != null)
+                {
+                    marker.component = J.Str(component, "name");
+                    marker.definesComponent = J.Bool(component, "main");
+                    marker.designSize = ReadRect(e).size;
+                }
                 if (J.Obj(e, "button") != null) _buttons.Add((rt.gameObject, J.Obj(e, "button")));
                 var sources = J.Arr(e, "sources");
                 marker.source = sources != null ? string.Join("\n", sources.Select(s => s as string)) : null;
