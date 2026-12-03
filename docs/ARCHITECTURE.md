@@ -155,6 +155,18 @@ fits (97% of the pixels within 8/255), or the text has parts of different fill c
 Art text: glyph height × the scale of its base-to-spread transform; frame text uses the local-to-spread
 transform (the node transform of a frame only resizes the frame).
 
+### Lines of text
+
+Measured in Affinity with three fonts, see `TextLineTests`:
+
+- The first baseline of a frame is the height of a "d" below its top. The largest font size of the first line counts, whatever the
+  leading is. TextMesh Pro starts with the ascent of the font, so the importer lifts the text with a margin.
+- The distance to every other line only depends on the size of that line and the leading. TextMesh Pro adds the descent of the line
+  above and the ascent of the line below, which is the same as long as both have one size. Texts with several sizes get
+  `<line-height>` tags before their line breaks.
+- Between paragraphs Affinity uses the larger one of "space after" and "space before", unless the paragraph is set to add them.
+- A line break inside a paragraph (U+2028, Shift+Enter) adds no such space. TextMesh Pro has the vertical tab for it.
+
 ### Turned text
 
 `spreadBaseBox` of a turned text is the upright box around it, which is too large. `uprightBox` takes the box of the text before any
@@ -232,7 +244,9 @@ it the element keeps its distance to the parent's top-left corner.
   "align": "Left|Centre|Right|JustifyLeft|...",
   "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true,
                "override": 29.2 },           // optional, px between lines: set on the characters, replaces the rest
-  "paragraphSpacing": { "before": 0, "after": 12 },    // px
+  "paragraphSpacing": { "before": 0, "after": 12,    // px, as set in Affinity
+                        "between": 12,               // what lies between two paragraphs (since 1.2)
+                        "top": 30 },                 // optional, space above the first paragraph of a frame (since 1.2)
   "opacity": 1, "blend": "Normal",
   "gradient": { "from": { "x", "y" }, "to": { "x", "y" },   // optional, replaces the colours of the runs; on the screen, px
                 "stops": [ { "at": 0, "colour": "#..." }, ... ] },
@@ -321,8 +335,8 @@ Template contents:
   TMP aligns lines with the blank space beside them, so negative margins add the side bearings of the first and last glyph
   (read from the source font). Leading becomes `lineSpacing` relative to the font's line height. Text with tracking has
   kerning turned off: the kerning pairs of dynamic font assets can carry garbage lookup flags, which make TMP ignore the
-  character spacing between them. Paragraph spacing maps to `paragraphSpacing`; the first line
-  of frame text is lifted from the ascent to the cap height. Effects map to the TMP SDF material: outer shadow / glow
+  character spacing between them. Paragraph spacing maps to `paragraphSpacing`; see [Lines of text](#lines-of-text) for where
+  the lines lie. Effects map to the TMP SDF material: outer shadow / glow
   → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
   units (`samplingPointSize / (gradientScale × fontSize)` per pixel). The underlay cannot reach further than the padding of the
   font atlas, so the opacity of a glow is set to give the average of `near` close to the letters.

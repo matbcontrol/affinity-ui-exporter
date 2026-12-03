@@ -487,7 +487,13 @@ function textNode(node, id) {
     runs,
     align: enumName(StoryNative.ParagraphAlignXType, p ? safe(() => p.alignXType, null) : null) || 'Left',
     leading: p ? { type: enumName(StoryNative.ParagraphLeadingType, safe(() => p.leadingType, null)), relative: safe(() => p.relativeLeading, null), absolute: (safe(() => p.absoluteLeading, 0) || 0) * scale, modern: safe(() => p.useModernLeading, null), override: leadingOverride || undefined } : null,
-    paragraphSpacing: p ? { before: (safe(() => p.spaceBefore, 0) || 0) * scale, after: (safe(() => p.spaceAfter, 0) || 0) * scale } : null,
+    paragraphSpacing: p ? paragraphSpacing({
+      before: (safe(() => p.spaceBefore, 0) || 0) * scale,
+      after: (safe(() => p.spaceAfter, 0) || 0) * scale,
+      sum: safe(() => p.isSumBeforeAndAfterSpace, false),
+      beforeMode: enumName(StoryNative.ParagraphUseSpaceBeforeMode, safe(() => p.useSpaceBeforeMode, null)),
+      sameStyle: safe(() => p.useSpaceBetweenSameStyles, false) ? (safe(() => p.spaceBetweenSameStyles, 0) || 0) * scale : null,
+    }) : null,
     opacity: safe(() => node.globalOpacity, 1),
     blend,
     effects,
@@ -1181,6 +1187,14 @@ function effectLook({ blend, colour }, samples) {
   const asItIs = points.reduce((sum, p) => sum + p.open * distance(p.goal, colour), 0);
   const recoloured = points.reduce((sum, p) => sum + p.own * distance(p.goal, average), 0);
   return { differs: true, colour: recoloured < 0.7 * asItIs ? average : null };
+}
+
+// Affinity uses the larger one of the spaces after a paragraph and before the next, unless it is told to add them.
+function paragraphSpacing({ before, after, sum, beforeMode, sameStyle }) {
+  const above = beforeMode === 'OnlyAtColumnTop' ? 0 : before;
+  const between = sameStyle !== null ? sameStyle : sum ? above + after : Math.max(above, after);
+  const top = beforeMode === 'OnlyAtColumnTop' || beforeMode === 'Always' ? before : 0;
+  return { before, after, between, top: top || undefined };
 }
 
 // Where a turned text lies: b is its box before the transform m ([xx, xy, x, yx, yy, y], Y down). The result has the same

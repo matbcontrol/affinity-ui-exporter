@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 ### Fixed
 
 - Texts whose shadows only differ in their direction no longer share one material.
+- The first line of text frames lies where Affinity draws it with every font. It was about a pixel too high at 32 px with Roboto.
+- Lines of different font sizes, like a title with text below it, have the same distances as in Affinity.
+- The spaces before and after a paragraph are not added any more; Affinity uses the larger one by default. Line breaks inside a
+  paragraph (Shift+Enter) add no space.
 
 ## [1.1.0] - 2026-12-03
 

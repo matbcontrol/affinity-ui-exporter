@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing } = new Function(`${block}\nreturn { ${names} };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -243,6 +243,16 @@ const tests = {
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 1), false);
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 2), true); // half a pixel of the document is one of the sprite
     assert.equal(onSameGrid({ x: 10.25, y: 20, w: 100.4, h: 40 }, normal, 1), false);
+  },
+  'spaces between paragraphs'() {
+    const gaps = (settings) => { const g = paragraphSpacing({ before: 30, after: 12, sum: false, beforeMode: 'OnlyBetweenParagraphs', sameStyle: null, ...settings }); return [g.between, g.top || 0]; };
+    assert.deepEqual(gaps({}), [30, 0]); // the larger one
+    assert.deepEqual(gaps({ before: 0 }), [12, 0]);
+    assert.deepEqual(gaps({ sum: true }), [42, 0]);
+    assert.deepEqual(gaps({ beforeMode: 'Always' }), [30, 30]);
+    assert.deepEqual(gaps({ beforeMode: 'OnlyAtColumnTop' }), [12, 30]);
+    assert.deepEqual(gaps({ beforeMode: 'Always', sum: true }), [42, 30]);
+    assert.deepEqual(gaps({ sameStyle: 25 }), [25, 0]);
   },
   'turned texts keep their middle and size'() {
     const turn = (degrees, sx = 1, sy = sx) => { // around the middle of the box, as [xx, xy, x, yx, yy, y]
