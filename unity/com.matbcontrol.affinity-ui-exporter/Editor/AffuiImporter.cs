@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(16, "affui")]
+    [ScriptedImporter(17, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -269,9 +269,9 @@ namespace AffinityUIExporter.Editor
             public string id, name;
         }
 
-        private string ImagePath(object e)
+        private string ImagePath(object e, string key = "image")
         {
-            string file = J.Str(e, "image");
+            string file = J.Str(e, key);
             string path = Path.Combine(_assetsDir, file ?? "");
             if (!string.IsNullOrEmpty(file) && File.Exists(path)) return path;
             _ctx.LogImportWarning($"Missing image '{path}'");
@@ -286,6 +286,16 @@ namespace AffinityUIExporter.Editor
             var rect = ReadRect(e);
             var designRect = rect;
             float scale = J.Num(e, "scale", _bakeScale);
+            PixelImage smooth = null;
+            if (J.Has(e, "without"))
+            {
+                // a shadow or glow that blends with what is below: the difference between two pictures of its layer
+                string withoutPath = ImagePath(e, "without");
+                var layer = withoutPath != null ? PixelImage.Load(withoutPath) : null;
+                if (layer == null || layer.width != pixels.width || layer.height != pixels.height) return null;
+                smooth = pixels.EffectBehind(layer, true);
+                pixels = pixels.EffectBehind(layer, false);
+            }
             string background = J.Str(e, "background");
             if (!string.IsNullOrEmpty(background) && File.Exists(Path.Combine(_assetsDir, background)))
                 pixels.CutBackground(PixelImage.Load(Path.Combine(_assetsDir, background)));
@@ -296,11 +306,13 @@ namespace AffinityUIExporter.Editor
                 // fractional size, so the scale is a little off the bake scale.
                 float sx = rect.width / pixels.width, sy = rect.height / pixels.height;
                 pixels = pixels.Trimmed(out var crop);
+                smooth = smooth?.Trimmed(out _);
                 rect = new Rect(rect.x + crop.x * sx, rect.y + crop.y * sy, crop.width * sx, crop.height * sy);
             }
 
             var anchor = Anchor.Read(e);
             var border = Slice(ref pixels, e, designRect, rect, scale, anchor.cover);
+            if (border == Vector4.zero && smooth != null) pixels = smooth;
             pixels.FillTransparentColours();
             int full = pixels.width;
             if (reduceSmoothSprites && border == Vector4.zero) pixels = pixels.Reduced();
@@ -778,7 +790,7 @@ namespace AffinityUIExporter.Editor
         private Material EffectMaterial(TMP_FontAsset font, float fontSize, List<object> effects)
         {
             var key = new StringBuilder(font.name).Append('|').Append(fontSize.ToString("0.#", CultureInfo.InvariantCulture));
-            foreach (var fx in effects) key.Append('|').Append(J.Str(fx, "type")).Append(J.Num(fx, "radius")).Append(J.Num(fx, "offset")).Append(J.Str(fx, "colour")).Append(J.Num(fx, "opacity"));
+            foreach (var fx in effects) key.Append('|').Append(J.Str(fx, "type")).Append(J.Num(fx, "radius")).Append(J.Num(fx, "offset")).Append(J.Str(fx, "colour")).Append(J.Num(fx, "opacity")).Append('~').Append(J.Num(fx, "near"));
             if (_materials.TryGetValue(key.ToString(), out var cached)) return cached;
 
             var source = font.material;
@@ -804,12 +816,14 @@ namespace AffinityUIExporter.Editor
                     {
                         float angle = J.Num(fx, "angle"), offset = J.Num(fx, "offset");
                         float dx = Mathf.Cos(angle) * offset, dyDown = Mathf.Sin(angle) * offset;
+                        float softness = Mathf.Clamp01(radius * pxToUnits), dilate = type == "OuterGlow" ? Mathf.Clamp01(radius * pxToUnits * 0.5f) : 0f;
+                        if (J.Has(fx, "near")) colour.a = Mathf.Clamp01(J.Num(fx, "near") / UnderlayNear(softness, dilate, GlowReach * fontSize * pxToUnits));
                         m.EnableKeyword(ShaderUtilities.Keyword_Underlay);
                         m.SetColor(ShaderUtilities.ID_UnderlayColor, colour);
                         m.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, Mathf.Clamp(dx * pxToUnits, -1f, 1f));
                         m.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, Mathf.Clamp(-dyDown * pxToUnits, -1f, 1f));
-                        m.SetFloat(ShaderUtilities.ID_UnderlaySoftness, Mathf.Clamp01(radius * pxToUnits));
-                        m.SetFloat(ShaderUtilities.ID_UnderlayDilate, type == "OuterGlow" ? Mathf.Clamp01(radius * pxToUnits * 0.5f) : 0f);
+                        m.SetFloat(ShaderUtilities.ID_UnderlaySoftness, softness);
+                        m.SetFloat(ShaderUtilities.ID_UnderlayDilate, dilate);
                         underlayUsed = used = true;
                         break;
                     }
@@ -833,6 +847,23 @@ namespace AffinityUIExporter.Editor
             _ctx.AddObjectToAsset(Unique("fx-" + _materials.Count), m);
             _materials[key.ToString()] = m;
             return m;
+        }
+
+        private const float GlowReach = 0.1f; // of the font size, as in the exporter
+
+        /// <summary>Average opacity of an opaque TextMeshPro underlay between the edge of the letters and a distance (1 = the
+        /// whole range of the font atlas).</summary>
+        private static float UnderlayNear(float softness, float dilate, float reach)
+        {
+            float ratio = 1f / Mathf.Max(1f, softness + dilate); // TextMeshPro scales effects that do not fit into the atlas
+            const int Steps = 32;
+            float sum = 0f;
+            for (int i = 0; i < Steps; i++)
+            {
+                float distance = (i + 0.5f) / Steps * reach;
+                sum += distance < 1f ? Mathf.Clamp01((dilate * ratio - distance) / (2f * Mathf.Max(0.01f, softness * ratio)) + 0.5f) : 0f;
+            }
+            return Mathf.Max(0.01f, sum / Steps);
         }
 
         /// <summary>The font's material on the Affinity UI Exporter/TMP SDF shader (same look; can draw into the gamma UI buffer).</summary>

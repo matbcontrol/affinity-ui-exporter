@@ -96,6 +96,100 @@ namespace AffinityUIExporter.Editor
             }
         }
 
+        // ------------------------------------------------------------------ shadows and glows
+
+        /// <summary>The outer shadow or glow of a layer: what this picture of the layer shows and the one without the effect
+        /// does not. The effect has one colour and lies below the layer, so the part the layer hides is unknown. It is filled
+        /// from the visible part: smoothly, or with the closest pixels, which keeps straight edges uniform for slicing.</summary>
+        public PixelImage EffectBehind(PixelImage layer, bool smooth)
+        {
+            var b = layer.px;
+            var alpha = new float[px.Length];
+            var known = new float[px.Length];
+            double red = 0, green = 0, blue = 0, total = 0;
+            bool Opaque(int x, int y) => x >= 0 && y >= 0 && x < width && y < height && b[y * width + x].a >= 242;
+            for (int y = 0, i = 0; y < height; y++)
+                for (int x = 0; x < width; x++, i++)
+                {
+                    // the antialiased edge of an opaque layer hides too much to measure the effect there
+                    if (Opaque(x, y) || (b[i].a > 127 && (Opaque(x - 1, y) || Opaque(x + 1, y) || Opaque(x, y - 1) || Opaque(x, y + 1)))) continue;
+                    int more = px[i].a - b[i].a;
+                    known[i] = 1f;
+                    alpha[i] = Mathf.Clamp01(more / (255f - b[i].a));
+                    if (more <= 0) continue;
+                    red += px[i].r * px[i].a - b[i].r * b[i].a;
+                    green += px[i].g * px[i].a - b[i].g * b[i].a;
+                    blue += px[i].b * px[i].a - b[i].b * b[i].a;
+                    total += more;
+                }
+            if (smooth) FillSmoothly(alpha, known, width, height);
+            else FillWithClosest(alpha, known);
+
+            var result = new Color32[px.Length];
+            if (total <= 0) return new PixelImage(width, height, result);
+            byte r = Byte((float)(red / total)), g = Byte((float)(green / total)), bl = Byte((float)(blue / total));
+            for (int i = 0; i < result.Length; i++) result[i] = new Color32(r, g, bl, Byte(alpha[i] * 255f));
+            return new PixelImage(width, height, result);
+        }
+
+        // from a version of half the size, and so on; then evens out the steps
+        private static void FillSmoothly(float[] values, float[] known, int w, int h)
+        {
+            if (Array.TrueForAll(known, k => k > 0f) || (w == 1 && h == 1)) return;
+            int cw = (w + 1) / 2, ch = (h + 1) / 2;
+            var coarse = new float[cw * ch];
+            var coarseKnown = new float[cw * ch];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (known[y * w + x] <= 0f) continue;
+                    coarse[y / 2 * cw + x / 2] += values[y * w + x];
+                    coarseKnown[y / 2 * cw + x / 2]++;
+                }
+            for (int i = 0; i < coarse.Length; i++)
+                if (coarseKnown[i] > 0f) coarse[i] /= coarseKnown[i];
+            FillSmoothly(coarse, coarseKnown, cw, ch);
+
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (known[y * w + x] > 0f) continue;
+                    float u = Mathf.Clamp((x + 0.5f) / 2f - 0.5f, 0f, cw - 1f), v = Mathf.Clamp((y + 0.5f) / 2f - 0.5f, 0f, ch - 1f);
+                    int x0 = (int)u, y0 = (int)v, x1 = Math.Min(cw - 1, x0 + 1), y1 = Math.Min(ch - 1, y0 + 1);
+                    values[y * w + x] = Mathf.Lerp(Mathf.Lerp(coarse[y0 * cw + x0], coarse[y0 * cw + x1], u - x0), Mathf.Lerp(coarse[y1 * cw + x0], coarse[y1 * cw + x1], u - x0), v - y0);
+                }
+            for (int pass = 0; pass < 4; pass++)
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        int i = y * w + x;
+                        if (known[i] > 0f) continue;
+                        values[i] = (values[x > 0 ? i - 1 : i] + values[x < w - 1 ? i + 1 : i] + values[y > 0 ? i - w : i] + values[y < h - 1 ? i + w : i]) / 4f;
+                    }
+        }
+
+        private void FillWithClosest(float[] values, float[] known)
+        {
+            var queue = new Queue<int>();
+            for (int i = 0; i < known.Length; i++)
+                if (known[i] > 0f) queue.Enqueue(i);
+            void Spread(int from, int to)
+            {
+                if (known[to] > 0f) return;
+                known[to] = 1f;
+                values[to] = values[from];
+                queue.Enqueue(to);
+            }
+            while (queue.Count > 0)
+            {
+                int i = queue.Dequeue(), x = i % width;
+                if (x > 0) Spread(i, i - 1);
+                if (x < width - 1) Spread(i, i + 1);
+                if (i >= width) Spread(i, i - width);
+                if (i < known.Length - width) Spread(i, i + width);
+            }
+        }
+
         // ------------------------------------------------------------------ transparent pixels
 
         /// <summary>Gives fully transparent pixels the colour of the closest visible ones. They are black in the PNG, and

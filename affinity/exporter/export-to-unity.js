@@ -15,6 +15,7 @@
 //     paragraph spacing, shadow / glow / outline, linear gradients; text with effects TextMeshPro cannot reproduce is baked;
 //   * everything else is BAKED by Affinity's own renderer into PNG "runs" (consecutive decorative layers rendered
 //     together), so effects and blend modes are exact;
+//   * outer glows and shadows with the blend mode Screen or Add become sprites of their own, below their layer;
 //   * groups that contain live text are kept as containers, unless the group has effects, masks or a non-normal blend:
 //     then it is baked whole and the report says so;
 //   * the painted scene behind the UI (full-screen pictures and effects at the bottom of a screen, and whatever an opaque
@@ -27,8 +28,8 @@
 // [9slice:24], [9slice:24,16], [9slice:left,top,right,bottom] own sprite with fixed corners and edges, [9slice:off] own
 // sprite without; [split] on a group: every layer in it becomes an object of its own.
 //
-// Never saves or closes the document and never edits geometry; layers hidden for a moment during an export are shown
-// again, and the selection is restored.
+// Never saves or closes the document and never edits geometry; layers hidden and effects changed for a moment during an
+// export are restored, and so is the selection.
 
 const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
@@ -43,6 +44,7 @@ const { NodeApi } = require('affinity:dom');
 const Common = require('affinity:common');
 const FillsNative = require('affinity:fills');
 const { FillDescriptor } = require('/fills.js');
+const { Colour } = require('/colours.js');
 const LayerFxNative = require('affinity:layereffects');
 const LineNative = require('affinity:linestyles');
 const StoryNative = require('affinity:story');
@@ -354,6 +356,42 @@ function measurePaint(node) {
   return { from: at(paint.start), to: at(paint.end), stops: paint.stops.map(([t, c]) => ({ at: Math.round(t * 1000) / 1000, colour: toHex(c) })) };
 }
 
+// How strong a glow is close to the letters: its average opacity up to a tenth of the font size away from them. The glow of
+// TextMeshPro is narrow, so a wide and faint one would come out too strong with the opacity of the effect.
+const GLOW_REACH = 0.1;
+function glowNear(node, fontSize) {
+  const box = exactBox(node);
+  const options = NodeRenderingEngineOptions.create();
+  options.scale = Math.min(80 / fontSize, 2048 / box.width);
+  options.isIsolatedRendering = true;
+  const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
+  const buffer = engine.createCompatibleBuffer(true).buffer;
+  const px = new Uint8Array(buffer.arrayBuffer || buffer);
+  const { width, height } = engine, reach = GLOW_REACH * fontSize * options.scale;
+  if (reach < 2) return undefined;
+  // distances to the letters, from both corners
+  const far = new Float32Array(width * height);
+  for (let i = 0; i < far.length; i++) far[i] = px[i * 4 + 3] >= 250 ? 0 : 1e6;
+  const pass = (from, to, step) => {
+    for (let i = from; i !== to; i += step) {
+      const x = i % width, left = step > 0 ? x > 0 : x < width - 1, right = step > 0 ? x < width - 1 : x > 0, up = i - step * width;
+      let d = far[i];
+      if (left) d = Math.min(d, far[i - step] + 1);
+      if (up >= 0 && up < far.length) {
+        d = Math.min(d, far[up] + 1);
+        if (left) d = Math.min(d, far[up - step] + 1.41);
+        if (right) d = Math.min(d, far[up + step] + 1.41);
+      }
+      far[i] = d;
+    }
+  };
+  pass(0, far.length, 1);
+  pass(far.length - 1, -1, -1);
+  let sum = 0, count = 0;
+  for (let i = 0; i < far.length; i++) if (far[i] >= 1.4 && far[i] <= reach) { sum += px[i * 4 + 3] / 255; count++; }
+  return count ? Math.round(sum / count * 1000) / 1000 : undefined;
+}
+
 function textNode(node, id) {
   const story = safe(() => node.story, null);
   const kind = cls(node) === 'FrameTextNode' ? 'frame' : 'art';
@@ -408,9 +446,21 @@ function textNode(node, id) {
   else if (gradientFill) warn(node, 'gradient text fill exported as its first colour');
   if (paint && paint.colour) for (const r of runs) r.colour = paint.colour;
   const effects = visible.map(dumpEffect);
+  for (const effect of blendedEffects(node)) {
+    // TextMeshPro draws effects as Normal: with the colour they have over the design they look the same there
+    const { colour } = lookOf(effect, []);
+    const shown = visible.filter((fx) => effectType(fx) === effect.type).map((fx) => effects[visible.indexOf(fx)])
+      .find((e) => e.blend === effect.blend && e.colour && [0, 1, 2].every((k) => parseInt(e.colour.slice(1 + 2 * k, 3 + 2 * k), 16) === Math.round(effect.colour[k] * 255)));
+    if (colour && shown) {
+      shown.colour = '#' + colour.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('') + shown.colour.slice(7);
+      shown.blend = 'Normal';
+    }
+  }
   for (const e of effects) {
     if (!LIVE_TEXT_FX.has(e.type)) warn(node, `text effect ${e.type} is not reproduced live yet (TextMeshPro)`);
   }
+  const glow = effects.find((e) => e.type === 'OuterGlow');
+  if (glow && runs.length) glow.near = safe(() => glowNear(node, runs[0].size), undefined);
   const blend = blendOf(node);
   if (blend !== 'Normal') warn(node, `text layer blend ${blend} is approximated`);
 
@@ -465,14 +515,178 @@ function containsLive(node) {
 }
 
 // Groups pass blending through (Affinity's default; the SDK cannot tell): an Add, Screen or Multiply layer inside blends
-// with what lies below the group. Baked with the group it would blend with nothing, so the group stays a container.
-function blendsThrough(node) {
+// with what lies below the group. Baked with the group it would blend with nothing, so the group stays a container. The same
+// goes for Screen and Add glows that reach beyond the opaque layers of the sprite (cover: those below the group).
+function blendsThrough(node, cover) {
   if (!isGroup(node) || tagsOf(node).bake || safe(() => node.globalOpacity, 1) < 0.999 || groupIsSplittable(node).length) return false;
-  return children(node).some((c) => {
-    if (safe(() => c.isVisible, true) === false || !exactBox(c)) return false;
-    const blend = blendOf(c);
-    return (blend !== 'Normal' && SEPARABLE_BLENDS.has(blend)) || blendsThrough(c);
+  const layers = visibleLayers(children(node));
+  return layers.some((c, i) => {
+    const blend = blendOf(c), below = cover.concat(layers.slice(0, i));
+    return (blend !== 'Normal' && SEPARABLE_BLENDS.has(blend)) || lightsBelow(c, below).length > 0 || blendsThrough(c, below);
   });
+}
+
+// ---------------------------------------------------------------- outer shadows and glows with a blend mode
+
+const OUTER_FX = new Set(['OuterShadow', 'OuterGlow']);
+// light on whatever the game draws below the sprite: a sprite of its own with the same blend mode
+const LIGHT_BLENDS = new Set(['Screen', 'Add']);
+
+// In drawing order: they lie below the layer, the shadows in their order and the glow on top of them.
+function outerEffects(node) {
+  if (!safe(() => node.layerEffectsInterface.hasAnyVisibleEffects, false)) return [];
+  const found = [];
+  let shadows = 0;
+  for (const fx of safe(() => node.layerEffectsInterface.effects, []) || []) {
+    const type = effectType(fx);
+    if (!OUTER_FX.has(type)) continue;
+    const index = type === 'OuterShadow' ? shadows++ : 0; // the commands count the shadows of a layer
+    const blend = enumName(Common.BlendMode, safe(() => fx.blendMode, null)) || 'Normal', c = safe(() => fx.colour.rgba8, null);
+    if (!c || !safe(() => fx.enabled, true) || !(safe(() => fx.opacity, 1) > 0)) continue;
+    const reach = (safe(() => fx.radius, 0) || 0) + (safe(() => fx.offset, 0) || 0);
+    found.push({ node, type, index, blend, reach, colour: [c.r / 255, c.g / 255, c.b / 255] });
+  }
+  return found.sort((a, b) => (a.type === 'OuterGlow') - (b.type === 'OuterGlow'));
+}
+const blendedEffects = (node) => (blendOf(node) === 'Normal' ? outerEffects(node).filter((e) => e.blend !== 'Normal') : []);
+
+// small pictures of single layers: what a layer covers, and in which colours
+const pictures = new Map();
+function pictureOf(node) {
+  const key = String(node.nodeId);
+  if (!pictures.has(key)) {
+    pictures.set(key, safe(() => {
+      const box = exactBox(node);
+      const options = NodeRenderingEngineOptions.create();
+      options.scale = Math.min(1, 256 / Math.max(box.width, box.height));
+      options.isIsolatedRendering = true;
+      const engine = NodeRenderingEngine.create(node, RasterFormat.RGBA8, options);
+      const buffer = engine.createCompatibleBuffer(true).buffer;
+      return { box, width: engine.width, height: engine.height, px: new Uint8Array(buffer.arrayBuffer || buffer), blend: blendOf(node) };
+    }, null));
+  }
+  return pictures.get(key);
+}
+
+function pixelAt(picture, x, y) {
+  const { box, width, height, px } = picture;
+  const u = Math.floor((x - box.x) / box.width * width), v = Math.floor((y - box.y) / box.height * height);
+  if (u < 0 || v < 0 || u >= width || v >= height) return [0, 0, 0, 0];
+  const i = (v * width + u) * 4;
+  return [px[i] / 255, px[i + 1] / 255, px[i + 2] / 255, px[i + 3] / 255];
+}
+
+const visibleLayers = (nodes) => nodes.filter((n) => safe(() => n.isVisible, true) !== false && exactBox(n));
+function siblingsBelow(node) {
+  const all = children(node.parent);
+  return visibleLayers(all.slice(0, all.findIndex((n) => String(n.nodeId) === String(node.nodeId))));
+}
+function layersBelow(node) {
+  const list = [];
+  for (let n = node; n && String(n.nodeId) !== String(screen.root.nodeId); n = n.parent) list.unshift(...siblingsBelow(n));
+  return list;
+}
+
+// cover: the layers below the node in the same sprite
+const looks = new Map();
+function lookOf(effect, cover) {
+  const key = [effect.node, ...cover].map((n) => String(n.nodeId)).join(' ') + effect.type + effect.index;
+  if (!looks.has(key)) looks.set(key, looksNormal(effect) ? SAME_LOOK : safe(() => measureLook(effect, cover), SAME_LOOK));
+  return looks.get(key);
+}
+
+const SAME_LOOK = { differs: false, colour: null };
+function measureLook(effect, cover) {
+  const { node } = effect, own = pictureOf(node), b = exactBox(node), base = node.spreadBaseBox;
+  const x0 = Math.max(b.x, screen.x, base.x - effect.reach), x1 = Math.min(b.x + b.width, screen.x + screen.w, base.x + base.width + effect.reach);
+  const y0 = Math.max(b.y, screen.y, base.y - effect.reach), y1 = Math.min(b.y + b.height, screen.y + screen.h, base.y + base.height + effect.reach);
+  if (!(x1 > x0) || !(y1 > y0)) return SAME_LOOK;
+  const area = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  const picturesOf = (nodes) => nodes.filter((n) => rectsOverlap(exactBox(n), area)).map(pictureOf).filter(Boolean);
+
+  const inSprite = picturesOf(visibleLayers(cover)).filter((p) => p.blend === 'Normal');
+  const cols = Math.max(1, Math.min(48, Math.round(area.width))), rows = Math.max(1, Math.min(48, Math.round(area.height)));
+  const samples = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const x = area.x + (c + 0.5) / cols * area.width, y = area.y + (r + 0.5) / rows * area.height;
+    samples.push({ x, y, own: pixelAt(own, x, y)[3], cover: 1 - inSprite.reduce((open, p) => open * (1 - pixelAt(p, x, y)[3]), 1) });
+  }
+  if (samples.filter((p) => p.own * (1 - p.cover) > VISIBLE).length < 0.01 * samples.length) return SAME_LOOK;
+
+  // the colours of everything below, only now: large pictures take a while
+  const below = picturesOf(layersBelow(node));
+  const fill = screen.artboard && fillColour(safe(() => screen.artboard.brushFillDescriptor, null));
+  const bottom = fill && fill.colour ? [1, 3, 5, 7].map((k) => parseInt(fill.colour.slice(k, k + 2), 16) / 255) : [0, 0, 0, 0];
+  for (const p of samples) p.under = below.reduce((colour, picture) => drawOver(colour, pixelAt(picture, p.x, p.y), picture.blend), bottom);
+  return effectLook(effect, samples);
+}
+
+const lightsBelow = (node, cover) => blendedEffects(node).filter((e) => LIGHT_BLENDS.has(e.blend) && lookOf(e, cover).differs);
+
+// effects that have sprites of their own: node id -> effects
+const separated = new Map();
+const sameEffect = (a, b) => String(a.node.nodeId) === String(b.node.nodeId) && a.type === b.type && a.index === b.index;
+
+// Screen and Add effects of a layer that reach beyond its sprite, and the effects below them: the glow lies on the shadow.
+// -> [{ effect, blend }] in drawing order
+function effectSprites(node, cover) {
+  const lights = lightsBelow(node, cover);
+  const all = lights.length ? outerEffects(node) : [];
+  const last = all.reduce((found, e, i) => (lights.some((l) => sameEffect(l, e)) ? i : found), -1);
+  return all.slice(0, last + 1).map((effect) => ({ effect, blend: LIGHT_BLENDS.has(effect.blend) ? effect.blend : 'Normal' }));
+}
+
+// What to change on the effects while a sprite of these layers is rendered: effects with their own sprites disappear, and
+// others that would blend with what is below the sprite get the colour they have over the design.
+function effectChanges(nodes) {
+  const changes = []; // { effect, hide, keepBox: hide it without making the layer smaller, colour }
+  const visit = (node, cover) => {
+    const own = separated.get(String(node.nodeId)) || [];
+    for (const effect of own) changes.push({ effect, hide: true });
+    for (const effect of blendedEffects(node)) {
+      const colour = !own.some((e) => sameEffect(e, effect)) && lookOf(effect, cover).colour;
+      if (colour) changes.push({ effect, colour });
+    }
+    let below = isGroup(node) ? cover : cover.concat(node);
+    for (const child of visibleLayers(children(node))) {
+      visit(child, below);
+      below = below.concat(child);
+    }
+  };
+  nodes.forEach((n, i) => visit(n, nodes.slice(0, i)));
+  return changes;
+}
+
+// Runs fn while the effects are changed. Affinity draws the open document again after every command, so all changes are one.
+function withEffects(doc, changes, fn) {
+  if (!changes.length) return fn();
+  const current = ({ node, type, index }) => node.layerEffectsInterface.effects.filter((fx) => effectType(fx) === type)[index];
+  const set = (list) => {
+    const builder = CompoundCommandBuilder.create();
+    for (const [{ node, type, index }, fx] of list) {
+      builder.addCommand(type === 'OuterGlow'
+        ? DocumentCommand.createSetOuterGlowLayerEffect(Selection.create(doc, node), fx)
+        : DocumentCommand.createSetOuterShadowLayerEffect(Selection.create(doc, node), fx, index));
+    }
+    doc.executeCommand(builder.createCommand());
+  };
+  const originals = changes.map(({ effect }) => [effect, current(effect).clone()]);
+  const changed = changes.map(({ effect, colour, hide, keepBox }) => {
+    const fx = current(effect).clone();
+    if (hide && keepBox) fx.opacity = 0;
+    else if (hide) fx.enabled = false;
+    if (colour) {
+      fx.colour = Colour.createRGBA8({ r: Math.round(colour[0] * 255), g: Math.round(colour[1] * 255), b: Math.round(colour[2] * 255), alpha: fx.colour.rgba8.alpha });
+      fx.blendMode = Common.BlendMode.Normal;
+    }
+    return [effect, fx];
+  });
+  try {
+    set(changed);
+    return fn();
+  } finally {
+    set(originals);
+  }
 }
 
 function groupIsSplittable(node) {
@@ -774,6 +988,68 @@ function sceneEnd(items) {
   }
   return { end, hiding, reference: items.length };
 }
+
+// What a blend mode makes of a backdrop d and a layer s: per channel, 0 to 1, before opacity and clamping. The modes that
+// mix the channels (Hue, Saturation, ...) are missing.
+const BLENDS = {
+  Normal: (d, s) => s,
+  Multiply: (d, s) => d * s,
+  Screen: (d, s) => d + s - d * s,
+  Add: (d, s) => d + s,
+  Subtract: (d, s) => d - s,
+  Darken: (d, s) => Math.min(d, s),
+  Lighten: (d, s) => Math.max(d, s),
+  Overlay: (d, s) => (d < 0.5 ? 2 * d * s : 1 - 2 * (1 - d) * (1 - s)),
+  HardLight: (d, s) => BLENDS.Overlay(s, d),
+  SoftLight: (d, s) => (s < 0.5 ? 2 * d * s + d * d * (1 - 2 * s) : 2 * d * (1 - s) + Math.sqrt(d) * (2 * s - 1)),
+  ColourDodge: (d, s) => (s >= 1 ? 1 : d / (1 - s)),
+  ColourBurn: (d, s) => (s <= 0 ? 0 : 1 - (1 - d) / s),
+  LinearBurn: (d, s) => d + s - 1,
+  LinearLight: (d, s) => d + 2 * s - 1,
+  VividLight: (d, s) => (s < 0.5 ? BLENDS.ColourBurn(d, 2 * s) : BLENDS.ColourDodge(d, 2 * s - 1)),
+  PinLight: (d, s) => (s < 0.5 ? Math.min(d, 2 * s) : Math.max(d, 2 * s - 1)),
+  HardMix: (d, s) => (d + s >= 1 ? 1 : 0),
+  Difference: (d, s) => Math.abs(d - s),
+  Exclusion: (d, s) => d + s - 2 * d * s,
+  Average: (d, s) => (d + s) / 2,
+  Negation: (d, s) => 1 - Math.abs(1 - d - s),
+  Divide: (d, s) => (s <= 0 ? 1 : d / s),
+  Reflect: (d, s) => (s >= 1 ? 1 : d * d / (1 - s)),
+  Glow: (d, s) => (d >= 1 ? 1 : s * s / (1 - d)),
+};
+const blended = (mode, d, s) => Math.max(0, Math.min(1, BLENDS[mode](d, s)));
+const VISIBLE = 4 / 255;
+// a black Multiply shadow or a white Screen glow looks the same as Normal over any backdrop
+const looksNormal = ({ blend, colour }) => !BLENDS[blend] || [0, 0.25, 0.5, 0.75, 1].every((d) => colour.every((s) => Math.abs(blended(blend, d, s) - s) <= VISIBLE));
+
+// Draws the colour p over c, both [r, g, b, a] from 0 to 1.
+function drawOver(c, p, mode) {
+  const a = p[3] + c[3] * (1 - p[3]);
+  if (!p[3] || !a) return c;
+  const channel = (k) => (p[3] * (1 - c[3]) * p[k] + p[3] * c[3] * blended(BLENDS[mode] ? mode : 'Normal', c[k], p[k]) + (1 - p[3]) * c[3] * c[k]) / a;
+  return [channel(0), channel(1), channel(2), a];
+}
+
+// An outer shadow or glow with a blend mode of its own: it blends with what lies below it in the sprite, but not with what
+// the game draws below the sprite. effect: { blend, colour: [r, g, b] }. samples: the area around the layer on a grid,
+// { own: opacity of the layer with its effects, cover: opacity of the layers below it in the same sprite,
+// under: [r, g, b, a] of everything below it }, all from 0 to 1.
+// -> differs: in a sprite drawn as Normal the effect looks different, over the design or over a medium grey;
+//    colour: the colour that looks the same over the design when drawn as Normal, null when the effect's own is closer
+function effectLook({ blend, colour }, samples) {
+  const channels = [0, 1, 2];
+  const points = samples.filter((p) => p.own >= 0.02 && p.own <= 0.98) // nothing there, or the layer itself
+    .map((p) => ({ own: p.own, open: p.own * (1 - p.cover), goal: channels.map((k) => p.under[3] * blended(blend, p.under[k], colour[k]) + (1 - p.under[3]) * colour[k]) }));
+  const distance = (a, b) => Math.max(...channels.map((k) => Math.abs(a[k] - b[k])));
+  const onGrey = distance(channels.map((k) => blended(blend, 0.5, colour[k])), colour);
+  const seen = points.filter((p) => p.open * Math.max(onGrey, distance(p.goal, colour)) > VISIBLE).length;
+  if (seen < 0.01 * samples.length || !seen) return { differs: false, colour: null };
+  const total = points.reduce((sum, p) => sum + p.own, 0);
+  const average = channels.map((k) => points.reduce((sum, p) => sum + p.own * p.goal[k], 0) / total);
+  const asItIs = points.reduce((sum, p) => sum + p.open * distance(p.goal, colour), 0);
+  const recoloured = points.reduce((sum, p) => sum + p.own * distance(p.goal, average), 0);
+  return { differs: true, colour: recoloured < 0.7 * asItIs ? average : null };
+}
 // </anchors>
 
 const ANCHOR_NAMES = { x: { start: 'left', center: 'center', end: 'right', stretch: 'stretch' }, y: { start: 'top', center: 'middle', end: 'bottom', stretch: 'stretch' } };
@@ -838,6 +1114,9 @@ function anchorEntries(entries, box, resizes) {
   const local = (b) => ({ x: b.x - box.x, y: b.y - box.y, w: b.w, h: b.h });
   const runOf = (e) => runsToBake.find((r) => r.entry === e);
   const fixed = { x: 'center', y: 'center' };
+  // a glow with a sprite of its own follows its layer
+  const glows = entries.filter((e) => e.kind === 'bake' && runOf(e) && runOf(e).effect);
+  entries = entries.filter((e) => !glows.includes(e));
   const items = entries.map((e) => {
     const run = e.kind === 'bake' ? runOf(e) : null;
     const stretch = e.kind === 'group' ? resizingGroups.get(e.id) : null;
@@ -859,6 +1138,11 @@ function anchorEntries(entries, box, resizes) {
     if (e.kind === 'bake' && a.x === 'stretch' && a.y === 'stretch' && !items[i].tag && !e.slice) e.anchor.cover = true;
     if (e.kind === 'group' && (a.x === 'stretch' || a.y === 'stretch')) anchorEntries(e.children, e.box, { x: a.x === 'stretch', y: a.y === 'stretch' });
   });
+  for (const e of glows) {
+    const id = String(runOf(e).nodes[0].nodeId);
+    const layer = entries.find((o) => o.kind === 'bake' && runOf(o) && runOf(o).nodes.some((n) => String(n.nodeId) === id));
+    if (layer && layer.anchor) e.anchor = Object.assign({}, layer.anchor);
+  }
 }
 
 // The "slice" field of a sprite from the [9slice] tags of its layers. The designer counts the borders from the edges of
@@ -978,6 +1262,9 @@ function findScene(layers) {
   return { scene: layers.slice(0, end), reference: layers.slice(reference) };
 }
 
+// full-screen backgrounds get a sprite of their own, unless an Overlay layer ties them to what lies above
+const coversScreen = (node) => fillsBoth(boxIn(screenAreaBox(), [node]), screen.w, screen.h);
+
 // area: box of the container when it can change its size (the screen or a resizing group), with resizes: { x, y }; or null
 function walkContainer(container, out, depth, isScreenRoot, area) {
   let run = null;
@@ -986,10 +1273,32 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
     runsToBake.push({ entry, nodes });
     return entry;
   };
+  // a sprite, and others for the Screen and Add glows in it that light up what is below
+  const makeSprites = (nodes, blend) => {
+    const sprites = [];
+    let start = 0;
+    if (!blend) nodes.forEach((node, i) => {
+      if (needsSpreadRender(nodes.slice(i))) return; // an Overlay layer needs everything below it in its sprite
+      const effects = effectSprites(node, nodes.slice(start, i));
+      if (!effects.length) return;
+      if (i > start) sprites.push(makeBake(nodes.slice(start, i)));
+      separated.set(String(node.nodeId), effects.map((e) => e.effect));
+      for (const { effect, blend } of effects) {
+        if (blend !== 'Normal' && Math.max(...effect.colour) <= VISIBLE) continue; // black light shows nothing
+        const kind = effect.type === 'OuterGlow' ? 'glow' : 'shadow' + (effect.index ? ' ' + (effect.index + 1) : '');
+        const entry = { kind: 'bake', id: idFor(node) + '-' + kind.replace(' ', ''), name: cleanName(node).slice(0, 72) + ' ' + kind, rect: null, image: null, blend, opacity: 1, sources: [pathOf(node)] };
+        runsToBake.push({ entry, nodes: [node], effect });
+        sprites.push(entry);
+      }
+      start = i;
+    });
+    return [...sprites, makeBake(nodes.slice(start), blend)];
+  };
   // one sprite per place of the screen the layers belong to, and one for every layer with a [9slice] tag
   const makeBakes = (nodes, blend) => {
+    for (const n of nodes) separated.delete(String(n.nodeId)); // they come again when an Overlay layer joins them
     const own = (n) => splitAll || tagsOf(n)['9slice'] !== undefined;
-    if (nodes.length < 2 || (!area && !nodes.some(own))) return [makeBake(nodes, blend)];
+    if (nodes.length < 2 || (!area && !nodes.some(own))) return makeSprites(nodes, blend);
     const within = area || screenAreaBox(), auto = !!area && autoAnchors();
     const items = nodes.map((n) => ({
       box: boxIn(within, [n]), visible: boxIn(within, [n], exactBox), tag: area && parseAnchorTags(tagsOf(n)),
@@ -999,7 +1308,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       const isFull = (i) => auto && area.resizes.x && area.resizes.y && fillsBoth(items[i].box, area.width, area.height);
       const backgrounds = part.filter(isFull).map((i) => nodes[i]), others = part.filter((i) => !isFull(i)).map((i) => nodes[i]);
       const content = others.filter((n) => blendOf(n) === 'Normal'); // light and shadow alone belong to the background
-      if (!backgrounds.length || !content.length) return [makeBake(part.map((i) => nodes[i]), blend)];
+      if (!backgrounds.length || !content.length) return makeSprites(part.map((i) => nodes[i]), blend);
       // A background that cannot be separated from what lies on it: the sprite keeps its place in the middle, and the
       // background alone goes below it to cover what a wider or taller screen shows around the sprite.
       const underlay = makeBake(backgrounds);
@@ -1053,7 +1362,7 @@ function walkContainer(container, out, depth, isScreenRoot, area) {
       warn(node, `text baked to keep its look (${liveTextBlockers(node).join(', ')}); tag the layer [live] if code must change it`, 'info');
     }
 
-    if (isGroup(node) && (tags.split || containsLive(node) || blendsThrough(node))) {
+    if (isGroup(node) && (tags.split || containsLive(node) || blendsThrough(node, run && !run.blend ? run.nodes.filter((n) => !coversScreen(n)) : []))) {
       const blockers = groupIsSplittable(node);
       if (!blockers.length) {
         if (tags['9slice'] !== undefined) warn(node, 'the [9slice] tag works on sprites: put it on the background layer inside this group');
@@ -1265,36 +1574,63 @@ function exportScreen(doc, dir, name) {
 
   // bake runs
   let index = 0;
-  for (const r of runsToBake) {
-    const file = `${String(++index).padStart(3, '0')}_${sanitize(r.entry.name)}.png`;
-    let rect, error;
-    if (r.background) {
-      error = exportArtboardBackground(doc, assets + '/' + file);
-      rect = { x: 0, y: 0, w: screen.w, h: screen.h };
-    } else {
-      for (const n of r.nodes) collectBakedFonts(n);
-      rect = visibleRect(r.nodes);
-      if (!rect) {
-        warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
-        r.entry.skip = true;
-        index--;
-        continue;
-      }
-      if (r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes)) {
-        error = exportNodesAsSpread(doc, r.nodes, assets + '/' + file);
-        rect = { x: 0, y: 0, w: screen.w, h: screen.h };
-      } else {
-        error = exportNodes(doc, r.nodes, assets + '/' + file, rect);
-      }
+  const fileFor = (name) => `${String(++index).padStart(3, '0')}_${sanitize(name)}.png`;
+  const visible = runsToBake.filter((r) => {
+    if (r.background || visibleRect(r.nodes)) return true;
+    warn(r.nodes[0], 'nothing visible to bake, skipped', 'info');
+    r.entry.skip = true;
+    return false;
+  });
+  // An effect alone is the difference between two pictures of its layer, with it and without.
+  const glowing = new Map(); // node id -> { run: the layer without effects, effects: runs of its effects }
+  for (const r of visible) {
+    const id = r.effect && String(r.nodes[0].nodeId);
+    if (r.effect && !glowing.has(id)) glowing.set(id, { run: { nodes: r.nodes, file: fileFor(cleanName(r.nodes[0]) + ' without effects') }, effects: [] });
+    if (r.effect) {
+      glowing.get(id).effects.push(r);
+      r.entry.without = glowing.get(id).run.file;
     }
+    r.file = fileFor(r.entry.name);
+  }
+  const render = (r) => {
+    const wholeScreen = { x: 0, y: 0, w: screen.w, h: screen.h }, path = assets + '/' + r.file;
+    if (r.background) {
+      r.rect = wholeScreen;
+      r.error = exportArtboardBackground(doc, path);
+    } else if (r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes)) {
+      r.rect = wholeScreen;
+      r.error = exportNodesAsSpread(doc, r.nodes, path);
+    } else {
+      r.rect = visibleRect(r.nodes);
+      r.error = exportNodes(doc, r.nodes, path, r.rect);
+    }
+  };
+  // first the layers of the whole screen without the effects that have sprites of their own
+  const layers = visible.filter((r) => !r.effect), changes = [];
+  for (const r of layers) {
+    if (r.background) continue;
+    for (const n of r.nodes) collectBakedFonts(n);
+    for (const c of effectChanges(r.nodes)) if (!changes.some((o) => sameEffect(o.effect, c.effect))) changes.push(c);
+  }
+  withEffects(doc, changes, () => layers.forEach(render));
+  // then the layers with such effects: without all of them, with the first ones, with the second ones...
+  const hidden = [...glowing.values()].flatMap((g) => effectChanges(g.run.nodes)).map((c) => (c.hide ? { ...c, keepBox: true } : c)); // all pictures cover the same area
+  withEffects(doc, hidden, () => [...glowing.values()].forEach((g) => render(g.run)));
+  for (let i = 0, shown; (shown = [...glowing.values()].map((g) => g.effects[i]).filter(Boolean)).length; i++) {
+    const others = hidden.filter((c) => !shown.some((r) => sameEffect(c.effect, r.effect)));
+    const recoloured = shown.filter((r) => r.entry.blend === 'Normal').map(({ effect }) => ({ effect, colour: lookOf(effect, []).colour })).filter((c) => c.colour);
+    withEffects(doc, others.concat(recoloured), () => shown.forEach(render));
+  }
+  for (const r of visible) {
+    const { file, rect, error } = r;
     if (error) warn(r.nodes[0], 'export failed: ' + error, 'error');
     if (r.underlay && !error) {
       if (pngHasAlpha(assets + '/' + file)) {
         // the sprite is not opaque, so the background below it would show through twice
         r.underlay.entry.skip = true;
-        safe(() => FileSystemApi.removeAll(assets + '/' + r.underlay.entry.image), null);
+        safe(() => FileSystemApi.removeAll(assets + '/' + r.underlay.file), null);
       } else {
-        r.entry.background = r.underlay.entry.image;
+        r.entry.background = r.underlay.file;
       }
     }
     if (!r.background) r.entry.slice = sliceOf(r.nodes, rect);
