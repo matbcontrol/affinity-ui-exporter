@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(21, "affui")]
+    [ScriptedImporter(22, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -693,6 +693,9 @@ namespace AffinityUIExporter.Editor
             // between these letters ("DAY 2" comes out half as wide). The lost kerning is much smaller than that.
             if (runs.Any(r => Mathf.Abs(J.Num(r, "tracking")) > 0.01f)) tmp.fontFeatures = new List<UnityEngine.TextCore.OTL_FeatureTag>();
             tmp.alignment = Alignment(J.Str(e, "align", "Left"), isFrame);
+            string valign = isFrame ? J.Str(e, "valign", "Top") : null;
+            if (valign == "Middle") tmp.verticalAlignment = VerticalAlignmentOptions.Middle;
+            if (valign == "Bottom") tmp.verticalAlignment = VerticalAlignmentOptions.Bottom;
             var gradient = J.Obj(e, "gradient");
             string baseColour = BaseColour(runs);
             tmp.color = gradient == null && ColorUtility.TryParseHtmlString(baseColour, out var colour) ? colour : Color.white; // a gradient has all colours in its ramp
@@ -711,13 +714,15 @@ namespace AffinityUIExporter.Editor
             float paragraphGap = J.Num(spacing, "between", Mathf.Max(J.Num(spacing, "before"), J.Num(spacing, "after")));
             if (baseSize > 0f && paragraphGap > 0.01f) tmp.paragraphSpacing = paragraphGap / baseSize * 100f;
 
-            // Frame text: TMP puts the first baseline one ascent below the top of the box, Affinity the height of a "d".
+            // Frame text: TMP puts the first baseline one ascent below the top of the box, Affinity the height of a "d". At the
+            // bottom Affinity puts the last baseline on the edge, TMP the descent. The middle lies between these two.
             if (isFrame && tmp.font != null && tmp.font.faceInfo.pointSize > 0)
             {
                 var face = tmp.font.faceInfo;
                 float d = TryGetGlyph(tmp.font, 'd', out var m) && m.horizontalBearingY > 0f ? m.horizontalBearingY : face.capLine / face.pointSize;
                 float lift = d > 0f ? (face.ascentLine / face.pointSize - d) * LargestSizeInFirstLine(runs, tmp.font, rect.width) : 0f;
-                tmp.margin = new Vector4(0f, J.Num(spacing, "top") - lift, 0f, 0f);
+                float drop = valign == "Top" ? 0f : -face.descentLine / face.pointSize * SizeOfLastLine(runs);
+                tmp.margin = new Vector4(0f, J.Num(spacing, "top") - lift, 0f, -drop);
             }
             // Art text: the rect is the box of the visible glyphs, TMP aligns lines with the space on both sides of them.
             if (!isFrame) tmp.margin = SideBearings(runs, tmp.font, J.Str(e, "align", "Left"));
@@ -805,6 +810,25 @@ namespace AffinityUIExporter.Editor
                 }
             }
             return Mathf.Max(largest, largestInWord);
+        }
+
+        // the largest font size after the last line break, or the size of that break
+        private static float SizeOfLastLine(List<object> runs)
+        {
+            float largest = 0f, atBreak = 0f;
+            foreach (var run in runs)
+            {
+                float size = J.Num(run, "size");
+                string text = TmpBreaks(J.Str(run, "text", ""));
+                int end = text.LastIndexOfAny(new[] { '\n', '\v' });
+                if (end >= 0)
+                {
+                    largest = 0f;
+                    atBreak = size;
+                }
+                if (end + 1 < text.Length) largest = Mathf.Max(largest, size);
+            }
+            return largest > 0f ? largest : atBreak;
         }
 
         /// <summary>Margins that widen a text's rect by the blank space before the first and after the last glyph of its

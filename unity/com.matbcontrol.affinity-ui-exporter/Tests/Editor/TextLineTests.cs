@@ -113,6 +113,38 @@ namespace AffinityUIExporter.Editor.Tests
             });
         }
 
+        // the last baseline lies on the lower edge of the frame, the middle is half way
+        [TestCase("Top", 0f)]
+        [TestCase("Middle", 0.5f)]
+        [TestCase("Bottom", 1f)]
+        public void VerticalAlignment_CountsFromTheHeightOfADToTheLastBaseline(string align, float share)
+        {
+            _body["valign"] = align;
+            foreach (var runs in new[] { new[] { ("Hidden", 40f) }, new[] { ("Headed\n", 48f), ("dad and dad", 26f) }, new[] { ("dad\n", 26f), ("Headed", 48f) } })
+            {
+                SetRuns(runs);
+                Check((tmp, first, distances) =>
+                {
+                    float top = HeightOfD(tmp) * runs[0].Item2, free = tmp.rectTransform.rect.height - top - distances.Sum();
+                    Assert.That(free, Is.GreaterThan(50f), "the test needs a frame with free space");
+                    Assert.That(first, Is.EqualTo(top + share * free).Within(0.5f), runs[0].Item1);
+                });
+            }
+        }
+
+        [Test]
+        public void VerticalAlignment_StaysWhenCodeReplacesTheText()
+        {
+            _body["valign"] = "Bottom";
+            SetRuns(("Hidden", 40f));
+            Check((tmp, _, __) =>
+            {
+                tmp.text = "dad\ndad\ndad";
+                tmp.ForceMeshUpdate(true, true);
+                Assert.That(tmp.textInfo.lineInfo[2].baseline, Is.EqualTo(tmp.rectTransform.rect.yMin).Within(0.5f));
+            });
+        }
+
         [Test]
         public void SpaceAboveTheFirstParagraph_MovesTheText()
         {

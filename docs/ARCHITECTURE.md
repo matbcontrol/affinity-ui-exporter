@@ -166,6 +166,12 @@ Measured in Affinity with three fonts, see `TextLineTests`:
   `<line-height>` tags before their line breaks.
 - Between paragraphs Affinity uses the larger one of "space after" and "space before", unless the paragraph is set to add them.
 - A line break inside a paragraph (U+2028, Shift+Enter) adds no such space. TextMesh Pro has the vertical tab for it.
+- A frame that aligns its text to the bottom puts the last baseline on its lower edge. The middle is half way between this and the top.
+  Text that does not fit starts at the top, whatever the alignment is.
+
+The SDK does not tell how a frame aligns its text. `alignFrames` finds out: it runs a command that makes all frames much higher as a
+preview, like a dialog does while it is open, looks how far the texts move, and clears the preview. That takes a fraction of a second,
+also in large documents, and nothing is recorded in the history.
 
 ### Turned text
 
@@ -242,6 +248,7 @@ it the element keeps its distance to the parent's top-left corner.
   "runs": [ { "text": "...", "font": { "ps": "...", "family": "...", "weight": 700, "italic": false },
               "size": 42, "tracking": 0, "colour": "#..." } ],
   "align": "Left|Centre|Right|JustifyLeft|...",
+  "valign": "Middle|Bottom",                 // optional, frames only (since 1.2)
   "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true,
                "override": 29.2 },           // optional, px between lines: set on the characters, replaces the rest
   "paragraphSpacing": { "before": 0, "after": 12,    // px, as set in Affinity

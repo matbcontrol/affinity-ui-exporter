@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment } = new Function(`${block}\nreturn { ${names} };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -253,6 +253,21 @@ const tests = {
     assert.deepEqual(gaps({ beforeMode: 'OnlyAtColumnTop' }), [12, 30]);
     assert.deepEqual(gaps({ beforeMode: 'Always', sum: true }), [42, 30]);
     assert.deepEqual(gaps({ sameStyle: 25 }), [25, 0]);
+  },
+  'the vertical alignment of a frame shows when it gets higher'() {
+    const text = { x0: 10, y0: 20, x1: 210, y1: 60 }, extra = 2000, down = [0, 1];
+    const moved = (first, last = first, way = down) => ({ x0: 10 + first * way[0], y0: 20 + first * way[1], x1: 210 + last * way[0], y1: 60 + last * way[1] });
+    assert.equal(frameAlignment(text, moved(0), extra, down), 'Top');
+    assert.equal(frameAlignment(text, moved(1000), extra, down), 'Middle');
+    assert.equal(frameAlignment(text, moved(2000), extra, down), 'Bottom');
+    assert.equal(frameAlignment(text, moved(0, 2000), extra, down), 'Justify');
+    assert.equal(frameAlignment(text, moved(0, 35), extra, down), 'Top'); // hidden lines that fit now
+    // text that did not fit by 60 px: it started at the top
+    assert.equal(frameAlignment(text, moved(970), extra, down), 'Top');
+    assert.equal(frameAlignment(text, moved(1940), extra, down), 'Top');
+    const turned = [Math.sin(-0.5), Math.cos(-0.5)];
+    assert.equal(frameAlignment(text, moved(1000, 1000, turned), extra, turned), 'Middle');
+    assert.equal(frameAlignment(text, moved(2000, 2000, [1, 0]), extra, [1, 0]), 'Bottom'); // a quarter turn
   },
   'turned texts keep their middle and size'() {
     const turn = (degrees, sx = 1, sy = sx) => { // around the middle of the box, as [xx, xy, x, yx, yy, y]
