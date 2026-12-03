@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(20, "affui")]
+    [ScriptedImporter(21, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -698,22 +698,26 @@ namespace AffinityUIExporter.Editor
             tmp.color = gradient == null && ColorUtility.TryParseHtmlString(baseColour, out var colour) ? colour : Color.white; // a gradient has all colours in its ramp
             tmp.alpha *= J.Num(e, "opacity", 1f);
 
+            List<string> lineHeights = null;
             if (tmp.font != null && tmp.font.faceInfo.pointSize > 0 && baseSize > 0f)
-                tmp.lineSpacing = LineSpacing(J.Obj(e, "leading"), baseSize, tmp.font.faceInfo.lineHeight / tmp.font.faceInfo.pointSize);
+            {
+                float ideal = tmp.font.faceInfo.lineHeight / tmp.font.faceInfo.pointSize;
+                tmp.lineSpacing = LineSpacing(J.Obj(e, "leading"), baseSize, ideal);
+                lineHeights = LineHeights(runs, J.Obj(e, "leading"), baseSize, ideal);
+            }
 
-            // Affinity space before/after a paragraph is in px; TMP paragraphSpacing is in em/100 between paragraphs
+            // px in the design; TMP paragraphSpacing is in em/100 between paragraphs. Files of 1.1 and older have no "between".
             var spacing = J.Obj(e, "paragraphSpacing");
-            float paragraphGap = J.Num(spacing, "before", 0f) + J.Num(spacing, "after", 0f);
+            float paragraphGap = J.Num(spacing, "between", Mathf.Max(J.Num(spacing, "before"), J.Num(spacing, "after")));
             if (baseSize > 0f && paragraphGap > 0.01f) tmp.paragraphSpacing = paragraphGap / baseSize * 100f;
 
-            // Frame text: TMP puts the first baseline one ascent below the top of the box, Affinity one cap height below
-            // (measured on a test document; the SDK does not expose the frame's "first baseline" setting).
+            // Frame text: TMP puts the first baseline one ascent below the top of the box, Affinity the height of a "d".
             if (isFrame && tmp.font != null && tmp.font.faceInfo.pointSize > 0)
             {
                 var face = tmp.font.faceInfo;
-                float k = baseSize / face.pointSize;
-                float lift = (face.ascentLine - face.capLine) * k;
-                if (face.capLine > 0f && lift > 0f) tmp.margin = new Vector4(0f, -lift, 0f, 0f);
+                float d = TryGetGlyph(tmp.font, 'd', out var m) && m.horizontalBearingY > 0f ? m.horizontalBearingY : face.capLine / face.pointSize;
+                float lift = d > 0f ? (face.ascentLine / face.pointSize - d) * LargestSizeInFirstLine(runs, tmp.font, rect.width) : 0f;
+                tmp.margin = new Vector4(0f, J.Num(spacing, "top") - lift, 0f, 0f);
             }
             // Art text: the rect is the box of the visible glyphs, TMP aligns lines with the space on both sides of them.
             if (!isFrame) tmp.margin = SideBearings(runs, tmp.font, J.Str(e, "align", "Left"));
@@ -721,7 +725,7 @@ namespace AffinityUIExporter.Editor
             var families = runs.Select(r => J.Str(J.Obj(r, "font"), "family")).Where(x => x != null).Distinct().ToList();
             if (families.Count > 1)
                 _ctx.LogImportWarning($"Text '{J.Str(e, "name")}' mixes font families ({string.Join(", ", families)}); TextMeshPro draws it with {family}.");
-            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first), baseColour);
+            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first), baseColour, lineHeights);
 
             var effects = J.Arr(e, "effects");
             Material textMaterial = null;
@@ -769,6 +773,38 @@ namespace AffinityUIExporter.Editor
             _ctx.AddObjectToAsset(id, m);
             _materials[key] = m;
             return m;
+        }
+
+        /// <summary>Font size that decides where the first line of a frame lies. The line ends at a line break, or before the
+        /// word that does not fit into the width.</summary>
+        private float LargestSizeInFirstLine(List<object> runs, TMP_FontAsset baseFont, float width)
+        {
+            float line = 0f, word = 0f, largest = 0f, largestInWord = 0f;
+            foreach (var run in runs)
+            {
+                if (!_fontCache.TryGetValue(J.Str(J.Obj(run, "font"), "ps", ""), out var font) || font == null) font = baseFont;
+                float size = J.Num(run, "size"), tracking = J.Num(run, "tracking");
+                foreach (char c in J.Str(run, "text", "") ?? "")
+                {
+                    if (c == '\n' || c == '\r' || c == (char)0x2028 || c == (char)0x2029)
+                    {
+                        largest = Mathf.Max(largest, largestInWord);
+                        return largest > 0f ? largest : size; // an empty line has the size of its line break
+                    }
+                    float advance = TryGetGlyph(font, c, out var m) ? (m.horizontalAdvance + tracking) * size : 0f;
+                    if (c == ' ')
+                    {
+                        largest = Mathf.Max(largest, largestInWord);
+                        line += word + advance;
+                        word = largestInWord = 0f;
+                        continue;
+                    }
+                    word += advance;
+                    if (largest > 0f && line + word > width) return largest;
+                    largestInWord = Mathf.Max(largestInWord, size);
+                }
+            }
+            return Mathf.Max(largest, largestInWord);
         }
 
         /// <summary>Margins that widen a text's rect by the blank space before the first and after the last glyph of its
@@ -848,21 +884,56 @@ namespace AffinityUIExporter.Editor
         /// height, in em/100. <paramref name="ideal"/> is that line height in em.</summary>
         internal static float LineSpacing(object leading, float size, float ideal)
         {
-            if (leading == null) return 0f;
-            float relative = J.Num(leading, "relative", 1f), absolute = J.Num(leading, "absolute") / size, lines = J.Num(leading, "override") / size;
-            if (lines <= 0f)
+            float spacing = (LineDistance(leading, size, ideal) / size - ideal) * 100f;
+            return Mathf.Abs(spacing) < 0.1f ? 0f : spacing;
+        }
+
+        /// <summary>Distance in px from the line above to a line of the given font size.</summary>
+        private static float LineDistance(object leading, float size, float ideal)
+        {
+            if (leading == null) return ideal * size;
+            float relative = J.Num(leading, "relative", 1f), absolute = J.Num(leading, "absolute"), distance = J.Num(leading, "override");
+            if (distance <= 0f)
             {
                 switch (J.Str(leading, "type"))
                 {
-                    case "RelativeToHeight": lines = relative; break;
-                    case "ExactlyAbsolute": lines = absolute; break;
-                    case "AtLeastAbsolute": lines = Mathf.Max(ideal, absolute); break;
-                    default: lines = relative * ideal; break;
+                    case "RelativeToHeight": distance = relative * size; break;
+                    case "ExactlyAbsolute": distance = absolute; break;
+                    case "AtLeastAbsolute": distance = Mathf.Max(ideal * size, absolute); break;
+                    default: distance = relative * ideal * size; break;
                 }
             }
-            float spacing = (lines - ideal) * 100f;
-            return lines <= 0f || Mathf.Abs(spacing) < 0.1f ? 0f : spacing;
+            return distance > 0f ? distance : ideal * size;
         }
+
+        /// <summary>Values of line-height tags for the lines of a text with several font sizes, or null if it needs none. Affinity
+        /// counts the distance to a line from that line's size alone, TextMeshPro from the sizes of both lines. The tag replaces
+        /// the font's line height; TextMeshPro adds the spacing of the component to it.</summary>
+        private static List<string> LineHeights(List<object> runs, object leading, float baseSize, float ideal)
+        {
+            if (runs.All(r => Mathf.Abs(J.Num(r, "size", baseSize) - baseSize) <= 0.05f)) return null;
+            var sizes = new List<float> { 0f }; // the largest of every line, or the size of the break of an empty one
+            foreach (var run in runs)
+            {
+                float size = J.Num(run, "size", baseSize);
+                foreach (char c in TmpBreaks(J.Str(run, "text", "")))
+                {
+                    if (c != '\n' && c != '\v') sizes[sizes.Count - 1] = Mathf.Max(sizes[sizes.Count - 1], size);
+                    else
+                    {
+                        if (sizes[sizes.Count - 1] <= 0f) sizes[sizes.Count - 1] = size;
+                        sizes.Add(0f);
+                    }
+                }
+            }
+            float component = LineDistance(leading, baseSize, ideal) - ideal * baseSize;
+            return sizes.Select(size => (LineDistance(leading, size > 0f ? size : baseSize, ideal) - component).ToString("0.##", CultureInfo.InvariantCulture)).ToList();
+        }
+
+        /// <summary>Paragraphs end with a line feed. A line break inside a paragraph (U+2028) is a vertical tab in TextMeshPro,
+        /// which adds no space between paragraphs there.</summary>
+        private static string TmpBreaks(string text) =>
+            (text ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace((char)0x2029, '\n').Replace((char)0x2028, '\v');
 
         // The colour goes into the component, so it stays when code replaces the text; only runs of other colours use tags.
         // TMP limits the alpha of tags to the component's, so texts with different alphas keep white there and use tags.
@@ -902,12 +973,14 @@ namespace AffinityUIExporter.Editor
 
         // Runs become rich text. Weight / italic changes inside a text use <font-weight> / <i>: TextMeshPro takes the
         // matching typeface from the font asset's weight table (see AffuiFontTools.LinkFontFamilies) or synthesises it.
-        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false, string baseColour = null)
+        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false, string baseColour = null, List<string> lineHeights = null)
         {
             var sb = new StringBuilder();
+            int line = 0;
+            string lineHeight = null;
             foreach (var run in runs)
             {
-                string text = (J.Str(run, "text", "") ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Replace((char)0x2029, '\n').Replace((char)0x2028, '\n');
+                string text = TmpBreaks(J.Str(run, "text", ""));
                 if (text.Length == 0) continue;
                 string colour = J.Str(run, "colour");
                 if (string.Equals(colour, baseColour, StringComparison.OrdinalIgnoreCase)) colour = null;
@@ -923,9 +996,17 @@ namespace AffinityUIExporter.Editor
                 if (italicTag) sb.Append("<i>");
                 if (sizeTag) sb.Append("<size=").Append(size.ToString("0.##", CultureInfo.InvariantCulture)).Append('>');
                 if (spaceTag) sb.Append("<cspace=").Append((tracking - baseTracking).ToString("0.###", CultureInfo.InvariantCulture)).Append("em>");
-                // only text that could be read as a tag needs protection
-                if (text.IndexOf('<') >= 0) sb.Append("<noparse>").Append(text.Replace("</noparse>", "</ noparse>")).Append("</noparse>");
-                else sb.Append(text);
+                int start = 0;
+                for (int i = 0; lineHeights != null && i < text.Length; i++)
+                {
+                    if (text[i] != '\n' && text[i] != '\v') continue;
+                    AppendText(sb, text.Substring(start, i - start));
+                    start = i;
+                    if (++line >= lineHeights.Count || lineHeights[line] == lineHeight) continue;
+                    lineHeight = lineHeights[line];
+                    sb.Append("<line-height=").Append(lineHeight).Append('>'); // counts from the next break on
+                }
+                AppendText(sb, text.Substring(start));
                 if (spaceTag) sb.Append("</cspace>");
                 if (sizeTag) sb.Append("</size>");
                 if (italicTag) sb.Append("</i>");
@@ -933,6 +1014,13 @@ namespace AffinityUIExporter.Editor
                 if (colour != null) sb.Append("</color>");
             }
             return sb.ToString();
+        }
+
+        // only text that could be read as a tag needs protection
+        private static void AppendText(StringBuilder sb, string text)
+        {
+            if (text.IndexOf('<') >= 0) sb.Append("<noparse>").Append(text.Replace("</noparse>", "</ noparse>")).Append("</noparse>");
+            else sb.Append(text);
         }
 
         private static TextAlignmentOptions Alignment(string align, bool frame)
