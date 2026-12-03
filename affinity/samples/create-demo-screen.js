@@ -264,7 +264,7 @@ if (doc) {
   });
 
   step('footer [bake]', () => {
-    artText('Footer [bake]', [{ text: 'v0.1 sample', size: 24, colour: rgba(150, 156, 190) }], [W - 120, H - 70], { align: ParagraphAlignXType.Right });
+    artText('Footer [bake]', [{ text: 'sample screen', size: 24, colour: rgba(150, 156, 190) }], [W - 120, H - 70], { align: ParagraphAlignXType.Right });
   });
 
   step('corner decoration (one sprite per corner)', () => {

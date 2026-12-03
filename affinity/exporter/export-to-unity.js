@@ -1,4 +1,4 @@
-// Unity UI Exporter for Affinity 0.1.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
+// Unity UI Exporter for Affinity 1.0.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
 // https://github.com/matbcontrol/affinity-ui-exporter (MIT)
 //
 // Runs inside Affinity 3.3+ on the current document: from the Scripts panel (shows a settings dialog, remembers the
@@ -1449,7 +1449,7 @@ function computeGroupRects(entries) {
 // ---------------------------------------------------------------- output
 
 function writeText(path, text) {
-  const f = File.create(path, 'w');
+  const f = File.create(path, 'wb'); // text mode would write other line ends on Windows
   f.writeStringAsUtf8(text);
   f.close();
 }
@@ -1671,7 +1671,7 @@ function exportScreen(doc, dir, name) {
   const bundle = {
     format: 'affui',
     version: 1,
-    generator: 'Unity UI Exporter for Affinity 0.1.0',
+    generator: 'Unity UI Exporter for Affinity 1.0.0',
     exportedAt: new Date().toISOString(),
     source: { title: doc.title, path: doc.path, artboard: screen.artboard ? cleanName(screen.artboard) : null },
     screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale, fill: screen.fill },

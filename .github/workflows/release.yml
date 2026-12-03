@@ -1,0 +1,37 @@
+# Pushing a tag like v1.0.0 prepares a draft release with the exporter script attached. Publishing it is up to you.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check the repository and the version
+        run: |
+          node tools/check-repo.mjs --tag "$GITHUB_REF_NAME"
+          node tools/test-anchors.mjs
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node tools/check-repo.mjs --notes > notes.md
+          cat >> notes.md <<END
+
+          ### Install
+
+          - **Affinity:** put \`export-to-unity.js\` into the Script Editor, as in the [quick start](https://github.com/$GITHUB_REPOSITORY#quick-start).
+          - **Unity:** Package Manager, **Install package from git URL**:
+            \`https://github.com/$GITHUB_REPOSITORY.git?path=/unity/com.matbcontrol.affinity-ui-exporter#$GITHUB_REF_NAME\`
+          END
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md affinity/exporter/export-to-unity.js

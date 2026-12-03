@@ -2,6 +2,16 @@
 
 Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity (uGUI) so that they look the same as in Affinity:
 
+| Affinity | Unity |
+|---|---|
+| ![The demo screen in Affinity](docs/images/demo-affinity.png) | ![The same screen as a Unity prefab](docs/images/demo-unity.png) |
+
+The same prefab on screens of other proportions:
+
+![On a phone, 2340×1080](docs/images/demo-unity-phone.png) ![On a tablet, 1440×1080](docs/images/demo-unity-tablet.png)
+
+The spark behind the title is an Add layer over a bright area, one of the known [limitations](#limitations).
+
 - **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
@@ -11,14 +21,40 @@ Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity
 
 [Русская версия](README.ru.md)
 
-> **Status: 0.1, experimental.** Tested with Affinity 3.3.3 on Windows and Unity 6000.0 and 6000.3 (built-in pipeline and URP 17).
-> The `.affui` format may still change. See [Limitations](#limitations).
+> **Status: 1.0.** Tested with Affinity 3.3.3 on Windows, and with Unity 6000.0 and 6000.3 in the built-in pipeline and URP 17.
+> Nobody has tried it on macOS yet, and only Windows builds were run: on Android and WebGL only the texture formats were checked.
 
 Not affiliated with Canva. Affinity is a trademark of Canva.
 
+## Quick start
+
+You need Affinity 3.3 or newer and Unity 6 (6000.0 or newer).
+
+**1. Affinity**
+1. Create the folder `AffinityExport` on your desktop. In **Settings → Scripting** turn on **Enable Affinity Scripting** and add this
+   folder to the list under **File System access**.
+2. Open [`export-to-unity.js`](affinity/exporter/export-to-unity.js) in a text editor and copy all of it. In **Window → Scripting →
+   Script Editor** choose **New Script**, paste it, and save it with **Save as...**
+3. Allow the script to write files: **Edit Script**, the gear next to **Run**, **File System**.
+4. Open your design and run the script from **Window → Scripting → Scripts Library**.
+
+**2. Unity**
+1. **Window → Package Manager → + → Install package from git URL**:
+
+   ```
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter
+   ```
+2. If the project has no TextMesh Pro resources yet: **Window → TextMeshPro → Import TMP Essential Resources**.
+3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the folder that Affinity exported.
+4. Select the font files of the design in the project and choose **Assets → Affinity UI Exporter → Create TMP Font Asset and Map
+   Entry**.
+5. Drag the new `<Screen>.prefab` under a Canvas. [Importing into Unity](#importing-into-unity) has the recommended canvas settings.
+
+To look at a result without Affinity, import the **Demo Screens** sample from the Package Manager.
+
 ## How it works
 
-1. A script runs inside Affinity (JavaScript SDK, Affinity 3.3+). It walks the layers, keeps text live, groups the
+1. A script runs inside Affinity (JavaScript SDK). It walks the layers, keeps text live, groups the
    remaining layers into z-ordered runs and asks Affinity to render each run to PNG. It writes a `.affui` file (JSON
    layout) next to the PNGs and stores a stable `unity.id` tag in each exported layer.
 2. A Unity package imports the `.affui` file as a prefab (ScriptedImporter): `Image` for baked runs,
@@ -29,43 +65,29 @@ Not affiliated with Canva. Affinity is a trademark of Canva.
 
 Details and the file format: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Repository layout
-
-| Path | What it is |
-|---|---|
-| `affinity/exporter/export-to-unity.js` | the exporter, runs inside Affinity 3.3+ |
-| `affinity/samples/create-demo-screen.js` | creates the demo document used by the package sample and the tests |
-| `unity/com.matbcontrol.affinity-ui-exporter/` | Unity package (UPM): `.affui` importer, shaders, font tools, URP feature, the "Demo Screens" sample and EditMode tests |
-| `unity/harness/` | batchmode test harness: imports a bundle and renders the prefab to PNG |
-| `tools/affinity-mcp.mjs` | client for Affinity's MCP server, runs Affinity scripts from a terminal |
-| `tools/png-*.mjs` | PNG inspection and render comparison |
-| `tools/test-anchors.mjs` | tests of the exporter's anchor rules |
-
 ## Exporting from Affinity
 
 The exporter is a single script, `affinity/exporter/export-to-unity.js`.
 
-**From Affinity's Scripts panel** (for designers), once:
-1. In **Settings → Scripting** turn on **Enable Affinity Scripting** and add the export folder (by default
-   `Desktop/AffinityExport`, create it first) to the list under **File System access**.
-2. Add the script to the library. The script itself needs the **File System** permission: **Edit Script**, the gear next
-   to **Run** (scripts added through the MCP server get it by default).
+**From Affinity's Scripts Library** (for designers): set it up once as in the [quick start](#quick-start). Releases also contain
+`export-to-unity.afscript`, which the menu of a category in the Scripts Library takes with **Import Script...**. Affinity asks once
+whether you trust an imported script.
 
 Then open the document and run the script. A dialog asks for the export folder, the name, the artboards, the sprite scale
 and the options; the choice is remembered in the document (save it to keep it). A summary is shown when the export is done.
 
-Add the script to the library from the Scripts panel, or with Affinity's MCP server enabled:
+With Affinity's MCP server enabled, a command adds the script to the library, with the permission to write files:
 
-```powershell
+```
 node tools/affinity-mcp.mjs save affinity/exporter/export-to-unity.js "Unity UI Exporter" "Exports screens for Unity"
 ```
 
-Affinity does not overwrite a library script: to update it, delete the old entry in the Scripts panel first.
+Affinity does not overwrite a library script: to update it, delete the old entry in the Scripts Library first.
 
 **From a terminal through Affinity's MCP server** (automation): enable **Settings → Model Context Protocol → Enable
 Affinity MCP** and **Access files on your Desktop**, open the document, then:
 
-```powershell
+```
 node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set exportName=Menu --set bakeScale=2
 ```
 
@@ -265,48 +287,14 @@ projects the feature does nothing.
   document; Affinity's "first baseline" frame setting is not exposed by the SDK.
 - URP gamma UI: Screen and Multiply directly over the 3D scene (with no UI background under them) are approximated;
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
-- Tested on Windows only.
+- Tested on Windows only. Please tell how it works on macOS.
 
-Planned: symbols as nested prefabs, live vector shapes, macOS.
+Planned: symbols as nested prefabs, live vector shapes.
 
-## Tests
+## Contributing
 
-The package has EditMode tests that import the Demo Screens sample and check every prefab against its `.affui` file. To
-run them, add the package to `testables` in the project's `Packages/manifest.json`:
-
-```json
-"testables": [ "com.matbcontrol.affinity-ui-exporter" ]
-```
-
-then use **Window → General → Test Runner → EditMode**, or from a terminal:
-
-```powershell
-& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <project> -runTests -testPlatform EditMode -testResults results.xml
-```
-
-The project needs TextMesh Pro's essential resources (for the fallback font).
-
-The exporter's anchor rules have tests of their own that need neither Affinity nor Unity:
-
-```powershell
-node tools/test-anchors.mjs
-```
-
-## Testing in batchmode (visual comparison)
-
-```powershell
-& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Setup -logFile setup.log
-```
-
-```powershell
-& "<Unity>\Editor\Unity.exe" -batchmode -projectPath <test-project> -executeMethod AffuiTestHarness.Run -affuiBundle <bundle-folder> -affuiOut <out-dir> -affuiFonts Assets/Fonts [-affuiLinear] [-affuiUrp off|gamma] [-affuiSizes 2340x1080,1440x1080] -logFile run.log
-```
-
-```powershell
-node tools/png-compare.mjs <bundle>\<Screen>_assets~\_preview.png <out-dir>\<Screen>_with_mock.png out\cmp 0.25
-```
-
-The harness files go into the test project's `Assets/Editor/`; `AffuiUrpHarness.cs` needs URP in that project.
+Reports of screens that look different in Unity are the most useful help. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the
+repository is organised, how to run the tests and how to compare a screen with Affinity's own render.
 
 ## License
 

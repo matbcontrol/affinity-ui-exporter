@@ -27,7 +27,18 @@ namespace AffinityUIExporter.Editor
             foreach (string path in imported)
                 if (path.EndsWith(".affui", StringComparison.OrdinalIgnoreCase))
                     Sync(path);
+
+            // Screens imported before the resources of TextMesh Pro have texts without a font. Their prefabs are updated here:
+            // for assets imported by a postprocessor, Unity 6000.0 only calls it again for the last one.
+            if (!imported.Any(p => p.EndsWith("/TMP Settings.asset", StringComparison.Ordinal))) return;
+            foreach (string path in AffuiFontTools.BundlePaths().Where(HasTextWithoutFont).ToList())
+            {
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                Sync(path);
+            }
         }
+
+        private static bool HasTextWithoutFont(string affuiPath) => AssetDatabase.LoadAllAssetsAtPath(affuiPath).OfType<TMP_Text>().Any(t => t.font == null);
 
         public static string PrefabPathFor(string affuiPath) => Path.ChangeExtension(affuiPath, ".prefab").Replace('\\', '/');
 

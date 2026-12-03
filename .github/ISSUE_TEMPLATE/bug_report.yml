@@ -1,0 +1,43 @@
+name: Something looks or works wrong
+description: The screen in Unity differs from Affinity, or the export or import fails
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Please do not attach designs you are not allowed to show: a small document that has the same problem is even better.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+      description: A picture from Affinity next to one from Unity helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Which layers are involved?
+      description: Their type, effects, blend modes and name tags, and how they are grouped.
+  - type: textarea
+    id: report
+    attributes:
+      label: Messages
+      description: The summary after the export, and what Unity writes to the console when it imports the .affui file.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: Affinity 3.3.3 on Windows 11, Unity 6000.3.23f1, package 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: pipeline
+    attributes:
+      label: Render pipeline and colour space
+      options:
+        - Built-in, Gamma
+        - Built-in, Linear
+        - URP, Gamma
+        - URP, Linear with the gamma UI feature
+        - URP, Linear without it
+        - Other

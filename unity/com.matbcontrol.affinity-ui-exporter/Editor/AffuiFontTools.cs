@@ -106,9 +106,11 @@ namespace AffinityUIExporter.Editor
             AssetDatabase.SaveAssets();
         }
 
+        internal static string[] BundlePaths() => AssetDatabase.GetAllAssetPaths().Where(p => p.EndsWith(".affui", StringComparison.OrdinalIgnoreCase)).ToArray();
+
         public static void ReimportBundles()
         {
-            foreach (string path in AssetDatabase.GetAllAssetPaths().Where(p => p.EndsWith(".affui", StringComparison.OrdinalIgnoreCase)))
+            foreach (string path in BundlePaths())
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
         }
 
