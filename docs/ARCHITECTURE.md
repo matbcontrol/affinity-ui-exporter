@@ -27,7 +27,8 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    **walk** the visible layers from bottom to top.
 2. **Classify** every layer:
    - **Live text**: text layers whose effects TextMeshPro can reproduce (outer shadow, outer glow, outline, and overlays that
-     end in one colour or a linear gradient) and whose blend mode is Normal. Tags `[live]` / `[bake]` override.
+     end in one colour or a linear gradient), whose blend mode is Normal and which are neither skewed nor mirrored. Tags
+     `[live]` / `[bake]` override.
    - **Group** kept as a container: a group with live text inside, tagged `[split]`, or with Add / Screen / Multiply layers or
      glows (groups pass blending through by default, so these blend with what is below the group), and without effects,
      masks, adjustments or a non-normal blend. Otherwise the group is baked whole. The SDK does not tell whether a group
@@ -154,6 +155,17 @@ fits (97% of the pixels within 8/255), or the text has parts of different fill c
 Art text: glyph height × the scale of its base-to-spread transform; frame text uses the local-to-spread
 transform (the node transform of a frame only resizes the frame).
 
+### Turned text
+
+`spreadBaseBox` of a turned text is the upright box around it, which is too large. `uprightBox` takes the box of the text before any
+transform and its base-to-spread transform instead, so turned groups are included. It returns a box with the same middle and the size
+along the text's own axes, plus the angle. The anchors still look at the area that the text covers on the screen. Text whose axes are
+not perpendicular, or that is mirrored, is baked.
+
+In Unity the pivot of a turned text is its middle, whatever its anchor. Affinity does not turn the direction of a shadow with its
+layer, but a TextMesh Pro material turns with its text, so the importer turns the offset back. Gradients do turn with the text in
+Affinity; their points are exported as if the text was straight.
+
 ## `.affui` format, version 1
 
 UTF-8 JSON, one file per screen. Coordinates are document pixels, origin at the top-left of the screen (artboard or
@@ -211,6 +223,8 @@ it the element keeps its distance to the parent's top-left corner.
 
 // live text
 { "kind": "text", "id": "...", "name": "...", "rect": Rect,
+  "rotation": -15,                           // optional, degrees clockwise around the middle of rect; rect and gradient
+                                             // are those of the straight text
   "textKind": "art|frame",                   // art text: rect is the text box; frame text: rect is the frame
   "text": "full text, \n between paragraphs",
   "runs": [ { "text": "...", "font": { "ps": "...", "family": "...", "weight": 700, "italic": false },

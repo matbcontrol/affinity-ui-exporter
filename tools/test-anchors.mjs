@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack } = new Function(`${block}\nreturn { ${names} };`)();
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -243,6 +243,34 @@ const tests = {
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 1), false);
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 2), true); // half a pixel of the document is one of the sprite
     assert.equal(onSameGrid({ x: 10.25, y: 20, w: 100.4, h: 40 }, normal, 1), false);
+  },
+  'turned texts keep their middle and size'() {
+    const turn = (degrees, sx = 1, sy = sx) => { // around the middle of the box, as [xx, xy, x, yx, yy, y]
+      const a = degrees * Math.PI / 180, m = [Math.cos(a) * sx, -Math.sin(a) * sy, 0, Math.sin(a) * sx, Math.cos(a) * sy, 0];
+      return [m[0], m[1], 300 - m[0] * 300 - m[1] * 120, m[3], m[4], 120 - m[3] * 300 - m[4] * 120];
+    };
+    const text = { x: 200, y: 100, width: 200, height: 40 };
+    const round = (b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v * 100) / 100 + 0 : v]));
+    const straight = { x: 200, y: 100, width: 200, height: 40, rotation: 0, skewed: false, mirrored: false };
+    assert.deepEqual(round(uprightBox(text, [1, 0, 0, 0, 1, 0])), straight);
+    for (const degrees of [-90, -15, 30, 90, 180]) assert.deepEqual(round(uprightBox(text, turn(degrees))), { ...straight, rotation: degrees });
+    assert.deepEqual(round(uprightBox(text, turn(20, 1.5))), { ...straight, x: 150, y: 90, width: 300, height: 60, rotation: 20 });
+    assert.equal(uprightBox(text, turn(0.005)).rotation, 0); // noise
+  },
+  'skewed and mirrored texts are recognised'() {
+    const text = { x: 0, y: 0, width: 200, height: 40 };
+    assert.equal(uprightBox(text, [1, 0.4, 0, 0, 1, 0]).skewed, true);
+    assert.equal(uprightBox(text, [2, 0, 0, 0, 1, 0]).skewed, false); // only wider
+    const flipped = (m) => { const b = uprightBox(text, m); return [b.mirrored, Math.abs(b.rotation)]; };
+    assert.deepEqual(flipped([-1, 0, 0, 0, 1, 0]), [true, 0]);
+    assert.deepEqual(flipped([1, 0, 0, 0, -1, 0]), [true, 0]);
+    assert.deepEqual(flipped([-1, 0, 0, 0, -1, 0]), [false, 180]); // both axes: upside down, not mirrored
+  },
+  'points of a turned text go back to where they were'() {
+    const box = { x: 200, y: 100, w: 200, h: 40 };
+    const p = turnBack({ x: 300, y: 220 }, box, 90); // a quarter clockwise puts the right end below the middle
+    assert.deepEqual([Math.round(p.x), Math.round(p.y)], [400, 120]);
+    assert.deepEqual(turnBack({ x: 1, y: 2 }, box, 0), { x: 1, y: 2 });
   },
   'layers of the same place stay one sprite'() {
     assert.deepEqual(splitByAnchor([item(700, 400, 50, 50), item(900, 500, 50, 50), item(1100, 600, 50, 50)], W, H), [[0, 1, 2]]);
