@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 ### Added
 
 - Rotated text stays live and keeps its angle, also in rotated groups. Its shadow falls in the same direction as in the design.
+- Text frames keep their vertical alignment: top, middle or bottom. Their text always started at the top.
 
 ### Changed
 

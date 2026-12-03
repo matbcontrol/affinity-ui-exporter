@@ -31,8 +31,8 @@
 // [fill:right], [fill:top], [fill:bottom], [fill:radial] a bar or a timer, drawn full, [fill:left,70%] with a first value;
 // [prefab] or [prefab:Name] on repeated groups: instances of one prefab, [prefab:Name,main] on the one that defines it.
 //
-// Never saves or closes the document and never edits geometry; layers hidden and effects changed for a moment during an
-// export are restored, and so is the selection.
+// Never saves or closes the document and never edits geometry (text frames get another height in a preview, which Affinity
+// throws away); layers hidden and effects changed for a moment during an export are restored, and so is the selection.
 
 const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
@@ -44,6 +44,7 @@ const { File } = require('/fs.js');
 const { FileSystemApi } = require('affinity:fs');
 const { NodeRenderingEngine, NodeRenderingEngineOptions, RasterFormat } = require('/rasterobject.js');
 const { NodeApi } = require('affinity:dom');
+const { Transform } = require('/geometry.js');
 const Common = require('affinity:common');
 const FillsNative = require('affinity:fills');
 const { FillDescriptor } = require('/fills.js');
@@ -499,6 +500,42 @@ function textNode(node, id) {
     effects,
     gradient: paint && paint.stops ? paint : undefined,
   };
+}
+
+// The SDK does not tell how a frame aligns its text vertically. So all frames get much higher in a preview, which is not
+// recorded in the history, and their texts show where they go. entries: frame texts of a screen, gets "valign".
+function alignFrames(doc, entries) {
+  const frames = entries.map((e) => ({ e, node: entryNodes.get(e)[0] })).filter(({ node }) => !safe(() => node.textFrameInterface.isMultiFrameTextFlow, false));
+  if (!frames.length) return;
+  const corners = (node) => { const b = exactBox(node); return b && { x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height }; };
+  const builder = CompoundCommandBuilder.create();
+  for (const f of frames) safe(() => {
+    const m = f.node.baseToSpreadTransform, box = f.node.baseBox;
+    const height = box.height * Math.hypot(m.data[1], m.data[4]);
+    f.before = corners(f.node);
+    // much more than any text that does not fit
+    f.extra = 20 * Math.max(height, f.before.x1 - f.before.x0 + f.before.y1 - f.before.y0);
+    f.down = [m.data[1], m.data[4]].map((v) => v / Math.hypot(m.data[1], m.data[4]));
+    const higher = Transform.createTranslate(0, box.y).multiply(Transform.createScale(1, 1 + f.extra / height)).multiply(Transform.createTranslate(0, -box.y));
+    builder.addCommand(DocumentCommand.createTransform(Selection.create(doc, f.node), m.multiply(higher).multiply(f.node.spreadToBaseTransform), {}));
+    f.ready = true;
+  }, null);
+  const asked = frames.filter((f) => f.ready);
+  if (!asked.length) return;
+  try {
+    doc.executeCommand(builder.createCommand(), true);
+    for (const f of asked) f.after = corners(f.node);
+  } catch (err) {
+    warn(asked[0].node, 'Affinity did not tell how text frames align their text vertically, so all start at the top: ' + (err && err.message || err));
+  } finally {
+    safe(() => doc.clearPreviews(), null);
+  }
+  for (const { e, node, before, after, extra, down } of asked) {
+    if (!after) continue;
+    const align = frameAlignment(before, after, extra, down);
+    if (align === 'Justify') warn(node, 'text is justified vertically; Unity keeps its lines together at the top');
+    else if (align !== 'Top') e.valign = align;
+  }
 }
 
 // ---------------------------------------------------------------- classification
@@ -1195,6 +1232,17 @@ function paragraphSpacing({ before, after, sum, beforeMode, sameStyle }) {
   const between = sameStyle !== null ? sameStyle : sum ? above + after : Math.max(above, after);
   const top = beforeMode === 'OnlyAtColumnTop' || beforeMode === 'Always' ? before : 0;
   return { before, after, between, top: top || undefined };
+}
+
+// How a frame aligns its text, from the corners of the text before and after the frame got higher by extra along down.
+// Text that does not fit into its frame starts at the top, whatever the alignment is.
+function frameAlignment(before, after, extra, down) {
+  const first = (after.x0 - before.x0) * down[0] + (after.y0 - before.y0) * down[1];
+  const last = (after.x1 - before.x1) * down[0] + (after.y1 - before.y1) * down[1];
+  if (Math.abs(first - last) > 0.01 * extra) return Math.max(Math.abs(first), Math.abs(last)) > 0.75 * extra ? 'Justify' : 'Top';
+  if (first < 0.25 * extra) return 'Top';
+  const middle = first < 0.75 * extra;
+  return extra - first * (middle ? 2 : 1) > 0.5 ? 'Top' : middle ? 'Middle' : 'Bottom';
 }
 
 // Where a turned text lies: b is its box before the transform m ([xx, xy, x, yx, yy, y], Y down). The result has the same
@@ -1924,6 +1972,9 @@ function writeScreen(doc, dir, name) {
   })(rootChildren);
   const prune = (list) => list.filter((e) => !e.skip).map((e) => (e.kind === 'group' ? Object.assign(e, { children: prune(e.children) }) : e));
   const tree = prune(rootChildren);
+  const frameTexts = [];
+  (function collect(list) { for (const e of list) { if (e.kind === 'text' && e.textKind === 'frame') frameTexts.push(e); if (e.children) collect(e.children); } })(tree);
+  alignFrames(doc, frameTexts);
   (function textBoxes(list) { for (const e of list) { if (e.kind === 'text') e.box = e.rotation ? rectOf(safe(() => entryNodes.get(e)[0].spreadBaseBox, null)) || e.rect : e.rect; if (e.children) textBoxes(e.children); } })(tree);
   computeGroupRects(tree);
   anchorEntries(tree, { x: 0, y: 0, w: screen.w, h: screen.h }, BOTH_AXES);

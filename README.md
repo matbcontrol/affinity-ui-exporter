@@ -331,7 +331,8 @@ projects the feature does nothing.
 - Text with tracking is drawn without kerning (TextMesh Pro drops the tracking between kerned letters of dynamic fonts).
 - TextMesh Pro draws no ligatures ("ffi", "fl"), so a line with one in Affinity ends up slightly different in Unity.
 - Different font families inside one text layer are drawn with the first run's font (weights and italics of the same family are fine).
-- Text in a frame starts at the top of the frame. Affinity's SDK does not tell when a frame aligns its text to the middle or the bottom.
+- Frames that justify their text vertically keep its lines together at the top, and the report says so. The other vertical alignments work
+  (since 1.2).
 - A paragraph that has several font sizes and is too long for one line can have slightly larger distances between its lines.
 - URP gamma UI: Screen and Multiply directly over the 3D scene (with no UI background under them) are approximated;
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.
