@@ -23,7 +23,7 @@
 
 [English version](README.md)
 
-> **Статус: 1.1.** Проверено на Affinity 3.3.3 под Windows и Unity 6000.0 и 6000.3 (встроенный пайплайн и URP 17). На macOS ещё никто не пробовал, а из сборок запускалась только Windows: для Android и WebGL проверены только форматы текстур.
+> **Статус: 1.2.** Проверено на Affinity 3.3.3 под Windows и Unity 6000.0 и 6000.3 (встроенный пайплайн и URP 17). На macOS ещё никто не пробовал, а из сборок запускалась только Windows: для Android и WebGL проверены только форматы текстур.
 
 Проект не связан с Canva. Affinity — товарный знак Canva.
 
@@ -40,7 +40,7 @@
 1. **Window → Package Manager → + → Install package from git URL**:
 
    ```
-   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.1.0
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0
    ```
 2. Если в проекте ещё нет ресурсов TextMesh Pro: **Window → TextMeshPro → Import TMP Essential Resources**.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выберите папку, которую экспортировала Affinity.
@@ -93,7 +93,7 @@ node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set expor
 
 Настройки (диалог, `--set key=value` или `CONFIG` в начале скрипта): `outputFolder`, `exportName` (имя папки и имя экрана у документа без артбордов), `artboards` (имена артбордов для экспорта; по умолчанию все), `bakeScale` (пикселей спрайта на пиксель документа, от 0.5 до 4), `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
 
-Слои с режимами наложения вроде Overlay рендерятся всем экраном с ненадолго скрытыми остальными слоями, поэтому фон документа должен быть прозрачным (настройки документа); если это не так, экспортёр сообщит. Свечения с режимом наложения на время экспорта тоже выключаются и включаются обратно. Эти изменения сразу отменяются, поэтому ваши шаги остаются в истории отмены, а выделение не меняется (с версии 1.2; раньше каждое изменение было отдельным шагом). Новые id записываются одним шагом, и после экспорта может остаться один шаг «Set current selection», который ничего не меняет. Если история заполнена, каждое изменение вытесняет из неё самый старый шаг.
+Слои с режимами наложения вроде Overlay рендерятся всем экраном с ненадолго скрытыми остальными слоями, поэтому фон документа должен быть прозрачным (настройки документа); если это не так, экспортёр сообщит. Свечения с режимом наложения на время экспорта тоже выключаются и включаются обратно. Эти изменения сразу отменяются, поэтому ваши шаги остаются в истории отмены, а выделение не меняется (с версии 1.2; раньше каждое изменение было отдельным шагом). Новые id и изменённые настройки диалога записываются по одному шагу, и после экспорта может остаться ещё один шаг, «Set current selection» или «Clear selection», который ничего не меняет. Если история заполнена, каждое изменение вытесняет из неё самый старый шаг.
 
 ### Теги в именах слоёв
 
@@ -178,7 +178,7 @@ hpBar.GetComponent<AffinityFill>().value = hp / maxHp;
 Требования: Unity 6000.0 или новее, `com.unity.ugui` 2.0 (TextMesh Pro входит в него).
 
 1. Установить пакет: **Window → Package Manager → + → Install package from git URL** с адресом
-   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.1.0`
+   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0`
    (версия та же, что у экспортёра; без `#v...` поставится самое новое, ещё не выпущенное состояние)
    (или **Install package from disk** и выбрать `package.json`).
 2. Импортировать TMP Essential Resources, если в проекте их ещё нет.

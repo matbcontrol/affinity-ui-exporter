@@ -1,8 +1,8 @@
 {
  "format": "affui",
  "version": 1,
- "generator": "Unity UI Exporter for Affinity 1.1.0",
- "exportedAt": "2026-12-03T19:09:51.012Z",
+ "generator": "Unity UI Exporter for Affinity 1.2.0",
+ "exportedAt": "2026-12-04T01:27:00.804Z",
  "source": {
   "title": "<Untitled>",
   "path": "",
@@ -164,7 +164,8 @@
    },
    "paragraphSpacing": {
     "before": 0,
-    "after": 0
+    "after": 0,
+    "between": 0
    },
    "opacity": 1,
    "blend": "Normal",
@@ -242,7 +243,8 @@
    },
    "paragraphSpacing": {
     "before": 0,
-    "after": 0
+    "after": 0,
+    "between": 0
    },
    "opacity": 1,
    "blend": "Normal",
@@ -343,7 +345,8 @@
    },
    "paragraphSpacing": {
     "before": 0,
-    "after": 14
+    "after": 14,
+    "between": 14
    },
    "opacity": 1,
    "blend": "Normal",
@@ -496,7 +499,8 @@
      },
      "paragraphSpacing": {
       "before": 0,
-      "after": 0
+      "after": 0,
+      "between": 0
      },
      "opacity": 1,
      "blend": "Normal",
@@ -793,7 +797,8 @@
      },
      "paragraphSpacing": {
       "before": 0,
-      "after": 0
+      "after": 0,
+      "between": 0
      },
      "opacity": 1,
      "blend": "Normal",
@@ -910,7 +915,8 @@
      },
      "paragraphSpacing": {
       "before": 0,
-      "after": 0
+      "after": 0,
+      "between": 0
      },
      "opacity": 1,
      "blend": "Normal",
@@ -1028,7 +1034,8 @@
      },
      "paragraphSpacing": {
       "before": 0,
-      "after": 0
+      "after": 0,
+      "between": 0
      },
      "opacity": 1,
      "blend": "Normal",
@@ -1135,7 +1142,8 @@
        },
        "paragraphSpacing": {
         "before": 0,
-        "after": 0
+        "after": 0,
+        "between": 0
        },
        "opacity": 1,
        "blend": "Normal",

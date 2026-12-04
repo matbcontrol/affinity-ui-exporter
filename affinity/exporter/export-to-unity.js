@@ -1,4 +1,4 @@
-// Unity UI Exporter for Affinity 1.1.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
+// Unity UI Exporter for Affinity 1.2.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
 // https://github.com/matbcontrol/affinity-ui-exporter (MIT)
 //
 // Runs inside Affinity 3.3+ on the current document: from the Scripts Library (shows a settings dialog, remembers the
@@ -835,8 +835,8 @@ function withChange(doc, commands, opposite, fn) {
   try { return fn(); } finally { takeBack(); }
 }
 
-// The undone changes could still be repeated, which would hide layers of the designer. Any new step drops them, and setting the
-// selection that is there anyway changes nothing.
+// "Redo" could still repeat the undone changes, which would hide layers of the designer. After any new step it does not (Affinity
+// keeps them as another future of the step before), and setting the selection that is there anyway changes nothing.
 function dropUndoneChanges(doc) {
   if (changedForNow && doc.canRedo) doc.executeCommand(DocumentCommand.createSetSelection(doc.selection));
   changedForNow = false;
@@ -2126,7 +2126,7 @@ function writeScreen(doc, dir, name) {
   const bundle = {
     format: 'affui',
     version: 1,
-    generator: 'Unity UI Exporter for Affinity 1.1.0',
+    generator: 'Unity UI Exporter for Affinity 1.2.0',
     exportedAt: new Date().toISOString(),
     source: { title: doc.title, path: doc.path, artboard: screen.artboard ? cleanName(screen.artboard) : null },
     screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale, fill: screen.fill },

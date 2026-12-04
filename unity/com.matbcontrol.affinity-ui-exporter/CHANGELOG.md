@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-04
 
 ### Added
 
@@ -15,7 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 ### Changed
 
 - Skewed and mirrored text becomes a sprite instead of straight live text. Tag the layer `[live]` to keep it as text.
-- An export no longer fills the undo history of the document. It left up to dozens of steps, and now at most one, plus one for new ids.
+- An export no longer fills the undo history of the document. It left up to dozens of steps, and now at most one, plus one
+  for new ids and one for changed settings.
 
 ### Fixed
 
@@ -28,6 +29,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 - Lines of different font sizes, like a title with text below it, have the same distances as in Affinity.
 - The spaces before and after a paragraph are not added any more; Affinity uses the larger one by default. Line breaks inside a
   paragraph (Shift+Enter) add no space.
+
+### Updating from 1.1.0
+
+- Unity: change `#v1.1.0` to `#v1.2.0` in the git URL of the package. Unity then imports all `.affui` files again. Variants keep their
+  overrides.
+- Outlines of live text become thinner, and lines of text move by up to a few pixels, because both follow the design now. If you
+  corrected them by hand in a variant, look at these texts.
+- Affinity: delete "Unity UI Exporter" in the Scripts Library (right click, **Delete Script...**) and import the new file. Export your
+  screens again for everything under "Added", and for screens in one group that should adapt to other proportions.
 
 ## [1.1.0] - 2026-12-03
 
