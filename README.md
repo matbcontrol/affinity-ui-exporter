@@ -118,7 +118,9 @@ default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, 
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not. Glows with a blend mode are
-also switched off and on again during the export. Each such change is a step in the undo history.
+also switched off and on again during the export. These changes are undone at once, so your own steps stay in the undo history, and your
+selection stays, too (since 1.2; before, each change was a step). New ids are one step, and after an export there can be one step "Set
+current selection", which changes nothing. When the history is full, every change pushes out its oldest step.
 
 ### Layer name tags
 

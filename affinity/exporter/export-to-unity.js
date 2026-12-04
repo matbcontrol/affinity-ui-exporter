@@ -32,7 +32,7 @@
 // [prefab] or [prefab:Name] on repeated groups: instances of one prefab, [prefab:Name,main] on the one that defines it.
 //
 // Never saves or closes the document and never edits geometry (text frames get another height in a preview, which Affinity
-// throws away); layers hidden and effects changed for a moment during an export are restored, and so is the selection.
+// throws away); layers hidden and effects changed for a moment during an export are restored, and their steps are taken out of the history. The selection stays.
 
 const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
@@ -729,31 +729,63 @@ function effectChanges(nodes) {
   return changes;
 }
 
-// Runs fn while hidden layers are shown.
-function withShown(doc, layers, fn) {
-  if (!layers.length) return fn();
-  const setVisible = (visible) => doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, layers), visible));
-  try {
-    setVisible(true);
-    return fn();
-  } finally {
-    setVisible(false);
-  }
+// ---------------------------------------------------------------- changes for the moment of the export
+
+// <changes> Tested by tools/test-anchors.mjs with a model of a document.
+// Affinity saves pictures of the document as it is, without previews, so layers are hidden and effects changed for real. Every
+// such change is one step that is undone afterwards: the steps of the designer stay, and nothing piles up in the history.
+// Affinity also draws the open document again after every command, so commands that belong together are one.
+const openChanges = []; // the latest one last
+let changedForNow = false;
+
+function runAsOne(doc, commands) {
+  const builder = CompoundCommandBuilder.create();
+  for (const command of commands) builder.addCommand(command);
+  doc.executeCommand(builder.createCommand());
 }
 
-// Runs fn while the effects are changed. Affinity draws the open document again after every command, so all changes are one.
+// -> a function that takes the change back; the latest change goes first. opposite: () => commands that do the same, in case
+// the last step of the history is another one.
+function changeForNow(doc, commands, opposite) {
+  const before = doc.history.position;
+  runAsOne(doc, commands);
+  changedForNow = true;
+  const change = { position: doc.history.position, name: doc.undoDescription };
+  if (change.position === before) for (const c of openChanges) c.position--; // the history is full and lost its oldest step
+  openChanges.push(change);
+  return () => {
+    openChanges.splice(openChanges.indexOf(change), 1);
+    if (doc.history.position === change.position && doc.undoDescription === change.name) doc.undo();
+    else runAsOne(doc, opposite());
+  };
+}
+
+function withChange(doc, commands, opposite, fn) {
+  if (!commands.length) return fn();
+  const takeBack = changeForNow(doc, commands, opposite);
+  try { return fn(); } finally { takeBack(); }
+}
+
+// The undone changes could still be repeated, which would hide layers of the designer. Any new step drops them, and setting the
+// selection that is there anyway changes nothing.
+function dropUndoneChanges(doc) {
+  if (changedForNow && doc.canRedo) doc.executeCommand(DocumentCommand.createSetSelection(doc.selection));
+  changedForNow = false;
+}
+// </changes>
+
+const visibility = (doc, layers, visible) => (layers.length ? [DocumentCommand.createSetVisibility(Selection.create(doc, layers), visible)] : []);
+
+// Runs fn while hidden layers are shown.
+const withShown = (doc, layers, fn) => withChange(doc, visibility(doc, layers, true), () => visibility(doc, layers, false), fn);
+
+// Runs fn while the effects are changed.
 function withEffects(doc, changes, fn) {
   if (!changes.length) return fn();
   const current = ({ node, type, index }) => node.layerEffectsInterface.effects.filter((fx) => effectType(fx) === type)[index];
-  const set = (list) => {
-    const builder = CompoundCommandBuilder.create();
-    for (const [{ node, type, index }, fx] of list) {
-      builder.addCommand(type === 'OuterGlow'
-        ? DocumentCommand.createSetOuterGlowLayerEffect(Selection.create(doc, node), fx)
-        : DocumentCommand.createSetOuterShadowLayerEffect(Selection.create(doc, node), fx, index));
-    }
-    doc.executeCommand(builder.createCommand());
-  };
+  const set = (list) => list.map(([{ node, type, index }, fx]) => (type === 'OuterGlow'
+    ? DocumentCommand.createSetOuterGlowLayerEffect(Selection.create(doc, node), fx)
+    : DocumentCommand.createSetOuterShadowLayerEffect(Selection.create(doc, node), fx, index)));
   const originals = changes.map(({ effect }) => [effect, current(effect).clone()]);
   const changed = changes.map(({ effect, colour, hide, keepBox }) => {
     const fx = current(effect).clone();
@@ -765,12 +797,7 @@ function withEffects(doc, changes, fn) {
     }
     return [effect, fx];
   });
-  try {
-    set(changed);
-    return fn();
-  } finally {
-    set(originals);
-  }
+  return withChange(doc, set(changed), () => set(originals), fn);
 }
 
 // ---------------------------------------------------------------- buttons
@@ -821,12 +848,12 @@ function collectComponents(roots) {
 const componentOf = (node) => { const c = components.get(String(node.nodeId)); return c && !c.problem ? c : null; };
 
 // Hidden layers of a component become inactive objects: instances that show other layers have the same structure then.
-const inactive = new Set(), shownLayers = [];
+const inactive = new Set(), shownLayers = [], hideShownLayers = [];
 const hiddenParts = (container) => children(container).filter((n) => safe(() => n.isVisible, true) === false && !tagsOf(n).mock && tagsOf(n).fill === undefined &&
   !(stateOf(n) && tagsOf(container).button !== undefined) && exactBox(n));
 function showParts(doc, nodes) {
   if (!nodes.length) return;
-  doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, nodes), true));
+  hideShownLayers.push(changeForNow(doc, visibility(doc, nodes, true), () => visibility(doc, nodes, false)));
   shownLayers.push(...nodes);
   for (const n of nodes) { inactive.add(String(n.nodeId)); offstage.add(String(n.nodeId)); }
 }
@@ -1709,13 +1736,18 @@ function writeText(path, text) {
   f.close();
 }
 
+// Affinity only saves layers that are selected. A preview selects them, so the designer's selection stays.
 function exportNodes(doc, nodes, file, rect) {
-  doc.selection = Selection.create(doc, nodes);
-  const area = FileExportArea.createForSelection(doc.selection);
-  const opts = FileExportOptions.createWithPresetName('PNG');
-  // the closest whole size: Affinity's own choice is up to a pixel larger and would stretch the picture
-  const pixels = (v) => Math.max(1, Math.round(v * CONFIG.bakeScale));
-  return collectExportError(doc.export(file, opts, area, { width: pixels(rect.w), height: pixels(rect.h) }));
+  doc.executeCommand(DocumentCommand.createSetSelection(Selection.create(doc, nodes)), true);
+  try {
+    const area = FileExportArea.createForSelection(doc.selection);
+    const opts = FileExportOptions.createWithPresetName('PNG');
+    // the closest whole size: Affinity's own choice is up to a pixel larger and would stretch the picture
+    const pixels = (v) => Math.max(1, Math.round(v * CONFIG.bakeScale));
+    return collectExportError(doc.export(file, opts, area, { width: pixels(rect.w), height: pixels(rect.h) }));
+  } finally {
+    doc.clearPreviews();
+  }
 }
 
 function collectExportError(records) {
@@ -1751,18 +1783,10 @@ function withScreenAlone(doc, keepNodes, keepFill, fn) {
       hidden.push(c);
     }
   })(screen.root);
-  const setVisible = (list, visible) => { if (list.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, list), visible)); };
   const artboard = screen.artboard;
   const savedFill = artboard && !keepFill && hasVisibleFill(artboard) ? artboard.brushFillDescriptor : null;
-  try {
-    setVisible(hidden, false);
-    if (savedFill) doc.executeCommand(DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), FillDescriptor.createNone()));
-    doc.selection = null;
-    return fn();
-  } finally {
-    if (savedFill) doc.executeCommand(DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), savedFill));
-    setVisible(hidden, true);
-  }
+  const set = (visible, fill) => visibility(doc, hidden, visible).concat(savedFill ? DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), fill) : []);
+  return withChange(doc, set(false, FillDescriptor.createNone()), () => set(true, savedFill), fn);
 }
 
 const screenPixels = () => (CONFIG.bakeScale === 1 ? null : { width: Math.round(screen.w * CONFIG.bakeScale), height: Math.round(screen.h * CONFIG.bakeScale) });
@@ -1854,7 +1878,8 @@ function exportScreen(doc, dir, name) {
     showParts(doc, groups.flatMap(hiddenParts)); // one command for most of them, because Affinity draws the document after each
     return writeScreen(doc, dir, name);
   } finally {
-    if (shownLayers.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, shownLayers.splice(0)), false));
+    while (hideShownLayers.length) hideShownLayers.pop()();
+    shownLayers.length = 0;
   }
 }
 
@@ -1993,15 +2018,8 @@ function writeScreen(doc, dir, name) {
     mockEntries.push({ name, rect, image: file, scale: CONFIG.bakeScale });
   }
   if (CONFIG.exportPreview) {
-    const preview = () => {
-      doc.selection = null;
-      doc.export(assets + '/_preview.png', FileExportOptions.createWithPresetName('PNG'), screenArea(), screenPixels());
-    };
-    if (shownLayers.length) {
-      const setVisible = (visible) => doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, shownLayers), visible));
-      setVisible(false);
-      try { preview(); } finally { setVisible(true); }
-    } else preview();
+    withChange(doc, visibility(doc, shownLayers, false), () => visibility(doc, shownLayers, true),
+      () => doc.export(assets + '/_preview.png', FileExportOptions.createWithPresetName('PNG'), screenArea(), screenPixels()));
   }
 
   const fonts = [...fontsUsed.values()].map((f) => Object.assign(f, { installed: isFontInstalled(f.ps) }));
@@ -2121,7 +2139,6 @@ function main() {
   const doc = CONFIG.documentTitle ? Document.all.find((d) => d.title === CONFIG.documentTitle) : Document.current;
   if (!doc) throw new Error(CONFIG.documentTitle ? 'Document not open: ' + CONFIG.documentTitle : 'No open document');
 
-  const originalSelection = doc.selection;
   const spread = doc.currentSpread;
   const artboards = children(spread).filter(isArtboard).filter((a) => safe(() => a.isVisible, true) !== false && !tagsOf(a).mock);
   if (CONFIG.dialog && !askSettings(doc, spread, artboards)) return { ok: false, cancelled: true };
@@ -2162,15 +2179,10 @@ function main() {
       screen.fill = true;
       screens.push(exportScreen(doc, dir, exportName));
     }
+    // persistent ids, one undo step
+    if (CONFIG.writeIds && pendingTags.length) runAsOne(doc, pendingTags.map(([node, id]) => DocumentCommand.createSetTagValueForKey(Selection.create(doc, node), CONFIG.idKey, id)));
   } finally {
-    doc.selection = originalSelection.length ? originalSelection : null;
-  }
-
-  // persistent ids, one undo step
-  if (CONFIG.writeIds && pendingTags.length) {
-    const builder = CompoundCommandBuilder.create();
-    for (const [node, id] of pendingTags) builder.addCommand(DocumentCommand.createSetTagValueForKey(Selection.create(doc, node), CONFIG.idKey, id));
-    doc.executeCommand(builder.createCommand());
+    dropUndoneChanges(doc);
   }
 
   return {

@@ -45,10 +45,11 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    them; the report warns if it overlaps them. With no decoration below it at all, it is baked on its own and drawn
    as Normal.
    Exporting a selection renders these modes as Normal, so runs containing them are rendered as the whole spread with
-   every other layer hidden for the moment of the export (visibility is restored); the importer trims the borders.
-4. **Bake** each run: the run's layers become the document selection, and the union of their exact visible boxes is
+   every other layer hidden for the moment of the export (see [Changes during the export](#changes-during-the-export)); the importer
+   trims the borders.
+4. **Bake** each run: a preview selects the run's layers, and the union of their exact visible boxes is
    exported as PNG at `bakeScale`. Affinity fits this area into the PNG exactly, also when it starts between pixels, so the
-   rect in the file is fractional too; the PNG gets the closest whole size. The user's selection is restored afterwards.
+   rect in the file is fractional too; the PNG gets the closest whole size.
 5. **Ids**: each exported element gets a persistent id from the layer tag `unity.id`; missing or duplicated ids are
    generated and written back in one undo step.
 6. **Fonts**: every font used by live or baked text is checked against the fonts Affinity can see; missing fonts are
@@ -115,9 +116,21 @@ need nothing.
   the gamma UI buffer.
 - **Live text**: the same colour, for all modes. `near` tells how strong a glow is close to the letters.
 
-While the pictures are rendered, the effects are changed in the document and then restored. Affinity draws an open document again
+While the pictures are rendered, the effects are changed in the document. Affinity draws an open document again
 after every command, so the changes of all layers are one command: one pass for all sprites, one for the layers without their
 effects, and one each for the first effects, the second effects and so on.
+
+### Changes during the export
+
+The designer's history and selection stay as they are:
+
+- `doc.export` uses the selection of a preview, so selecting the layers of a sprite leaves no step. A new preview replaces the one before.
+- It does **not** use the visibility and the effects of a preview. These are changed for real (`changeForNow`), each time as one
+  compound command, which is one step, and Affinity does not merge it with the step before. Afterwards the step is undone, the latest
+  first. When the last step of the history is another one, commands that do the opposite are used instead.
+- The undone step could still be repeated, which would hide layers. Any new step drops it: the new ids, or else
+  `dropUndoneChanges`, which sets the selection that is there anyway.
+- A full history loses its oldest step with every command, also when the command is undone.
 
 ### Buttons and bars
 

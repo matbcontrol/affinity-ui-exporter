@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 ### Changed
 
 - Skewed and mirrored text becomes a sprite instead of straight live text. Tag the layer `[live]` to keep it as text.
+- An export no longer fills the undo history of the document. It left up to dozens of steps, and now at most one, plus one for new ids.
 
 ### Fixed
 
