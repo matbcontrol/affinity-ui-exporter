@@ -22,7 +22,7 @@ namespace AffinityUIExporter.Editor
     /// elements are anchored as the file says ("anchor"), or to the top-left corner of their parent. Use a CanvasScaler
     /// whose reference resolution equals the Affinity document size.
     /// </summary>
-    [ScriptedImporter(22, "affui")]
+    [ScriptedImporter(23, "affui")]
     public sealed class AffuiImporter : ScriptedImporter
     {
         private const string BlendShaderPath = "Packages/com.matbcontrol.affinity-ui-exporter/Runtime/Shaders/UIBlend.shader";
@@ -692,7 +692,12 @@ namespace AffinityUIExporter.Editor
             // Dynamic font assets can hold garbage flags in their kerning pairs, which make TMP drop the character spacing
             // between these letters ("DAY 2" comes out half as wide). The lost kerning is much smaller than that.
             if (runs.Any(r => Mathf.Abs(J.Num(r, "tracking")) > 0.01f)) tmp.fontFeatures = new List<UnityEngine.TextCore.OTL_FeatureTag>();
-            tmp.alignment = Alignment(J.Str(e, "align", "Left"), isFrame);
+            string align = J.Str(e, "align", "Left");
+            // TextMeshPro has one alignment for justified text, with the last lines on the left
+            var lastLines = isFrame && align == "JustifyCentre" ? LastLineTags(runs, tmp.font, rect.width, "center")
+                : isFrame && align == "JustifyRight" ? LastLineTags(runs, tmp.font, rect.width, "right") : null;
+            if (lastLines != null) align = "JustifyLeft";
+            tmp.alignment = Alignment(align, isFrame);
             string valign = isFrame ? J.Str(e, "valign", "Top") : null;
             if (valign == "Middle") tmp.verticalAlignment = VerticalAlignmentOptions.Middle;
             if (valign == "Bottom") tmp.verticalAlignment = VerticalAlignmentOptions.Bottom;
@@ -726,15 +731,18 @@ namespace AffinityUIExporter.Editor
             }
             // Art text: the rect is the box of the visible glyphs, TMP aligns lines with the space on both sides of them.
             if (!isFrame) tmp.margin = SideBearings(runs, tmp.font, J.Str(e, "align", "Left"));
+            // a highlight is part of that box, and it is as high as a line
+            if (!isFrame && runs.Any(r => J.Has(r, "highlight"))) tmp.verticalAlignment = VerticalAlignmentOptions.Middle;
 
             var families = runs.Select(r => J.Str(J.Obj(r, "font"), "family")).Where(x => x != null).Distinct().ToList();
             if (families.Count > 1)
                 _ctx.LogImportWarning($"Text '{J.Str(e, "name")}' mixes font families ({string.Join(", ", families)}); TextMeshPro draws it with {family}.");
-            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first), baseColour, lineHeights);
+            tmp.text = BuildRichText(runs, baseSize, tracking, RunWeight(first), RunItalic(first), baseColour, lineHeights, lastLines);
+            if (runs.Any(r => J.Has(r, "highlight"))) rt.gameObject.AddComponent<AffinityTextHighlight>();
 
             var effects = J.Arr(e, "effects");
             Material textMaterial = null;
-            if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, baseSize, effects, rotation);
+            if (effects != null && effects.Count > 0 && tmp.font != null) textMaterial = EffectMaterial(tmp.font, EffectSize(runs, baseSize), effects, rotation);
             if (textMaterial == null && tmp.font != null) textMaterial = PlainTextMaterial(tmp.font);
             if (textMaterial != null && gradient != null) textMaterial = GradientMaterial(textMaterial, J.Arr(gradient, "stops"));
             if (textMaterial != null) tmp.fontSharedMaterial = textMaterial;
@@ -778,6 +786,76 @@ namespace AffinityUIExporter.Editor
             _ctx.AddObjectToAsset(id, m);
             _materials[key] = m;
             return m;
+        }
+
+        /// <summary>Align tags for the last line of every paragraph of a justified text: position in the text -> tag. Null if no
+        /// paragraph is longer than a line, so that the text needs no justification. The lines are found with the widths of the
+        /// glyphs; TextMeshPro squeezes a justified line by up to 5%.</summary>
+        private Dictionary<int, string> LastLineTags(List<object> runs, TMP_FontAsset baseFont, float width, string align)
+        {
+            var tags = new Dictionary<int, string>();
+            int position = 0, paragraph = 0, lineStart = 0, wordStart = 0;
+            bool wrapped = false, inWord = false;
+            float line = 0f, word = 0f;
+            void EndParagraph()
+            {
+                if (lineStart > paragraph) wrapped = true;
+                if (position > lineStart) tags[lineStart] = (tags.TryGetValue(lineStart, out string before) ? before : "") + "<align=" + align + ">";
+            }
+            foreach (var run in runs)
+            {
+                if (!_fontCache.TryGetValue(J.Str(J.Obj(run, "font"), "ps", ""), out var font) || font == null) font = baseFont;
+                float size = J.Num(run, "size"), tracking = J.Num(run, "tracking");
+                foreach (char c in TmpBreaks(J.Str(run, "text", "")))
+                {
+                    if (c == '\n' || c == '\v')
+                    {
+                        EndParagraph();
+                        position++;
+                        paragraph = lineStart = wordStart = position;
+                        tags[position] = "<align=justified>";
+                        line = word = 0f;
+                        inWord = false;
+                        continue;
+                    }
+                    float advance = TryGetGlyph(font, c, out var m) ? (m.horizontalAdvance + tracking) * size : 0f;
+                    if (c == ' ')
+                    {
+                        line += word + advance;
+                        word = 0f;
+                        inWord = false;
+                    }
+                    else
+                    {
+                        if (!inWord) wordStart = position;
+                        inWord = true;
+                        word += advance;
+                        if (wordStart > lineStart && line + word > width * 1.05f)
+                        {
+                            lineStart = wordStart;
+                            line = 0f;
+                        }
+                    }
+                    position++;
+                }
+            }
+            EndParagraph();
+            return wrapped ? tags : null;
+        }
+
+        /// <summary>Effects of a TextMeshPro material grow with the letters, those in the design do not. Texts with several font sizes
+        /// get the effects right for the average letter.</summary>
+        private static float EffectSize(List<object> runs, float baseSize)
+        {
+            float sum = 0f;
+            int letters = 0;
+            foreach (var run in runs)
+            {
+                int count = (J.Str(run, "text", "") ?? "").Count(c => !char.IsWhiteSpace(c));
+                letters += count;
+                sum += count * J.Num(run, "size", baseSize);
+            }
+            return letters > 0 && sum > 0f ? sum / letters : baseSize;
         }
 
         /// <summary>Font size that decides where the first line of a frame lies. The line ends at a line break, or before the
@@ -862,9 +940,10 @@ namespace AffinityUIExporter.Editor
                         if (!started) left += (m.horizontalAdvance + tracking) * size;
                         continue;
                     }
-                    if (!started) left += m.horizontalBearingX * size;
+                    bool marked = J.Has(run, "highlight"); // it includes the space on both sides
+                    if (!started && !marked) left += m.horizontalBearingX * size;
                     started = true;
-                    right = (m.horizontalAdvance - m.horizontalBearingX - m.width) * size;
+                    right = marked ? 0f : (m.horizontalAdvance - m.horizontalBearingX - m.width) * size;
                 }
             }
             EndLine();
@@ -877,8 +956,18 @@ namespace AffinityUIExporter.Editor
 
         private readonly Dictionary<(TMP_FontAsset, char), UnityEngine.TextCore.GlyphMetrics?> _glyphs = new Dictionary<(TMP_FontAsset, char), UnityEngine.TextCore.GlyphMetrics?>();
 
-        // metrics in em; read from the source font, so that the atlas of a dynamic font asset does not change on import
+        // also in the fonts that TextMeshPro falls back to
         private bool TryGetGlyph(TMP_FontAsset font, char c, out UnityEngine.TextCore.GlyphMetrics metrics)
+        {
+            if (TryGetOwnGlyph(font, c, out metrics)) return true;
+            var fallbacks = (font != null ? font.fallbackFontAssetTable : null) ?? new List<TMP_FontAsset>();
+            foreach (var other in fallbacks.Concat(TMP_Settings.fallbackFontAssets ?? new List<TMP_FontAsset>()).Append(TMP_Settings.defaultFontAsset))
+                if (other != null && other != font && TryGetOwnGlyph(other, c, out metrics)) return true;
+            return false;
+        }
+
+        // metrics in em; read from the source font, so that the atlas of a dynamic font asset does not change on import
+        private bool TryGetOwnGlyph(TMP_FontAsset font, char c, out UnityEngine.TextCore.GlyphMetrics metrics)
         {
             metrics = default;
             if (font == null || font.faceInfo.pointSize <= 0) return false;
@@ -997,10 +1086,10 @@ namespace AffinityUIExporter.Editor
 
         // Runs become rich text. Weight / italic changes inside a text use <font-weight> / <i>: TextMeshPro takes the
         // matching typeface from the font asset's weight table (see AffuiFontTools.LinkFontFamilies) or synthesises it.
-        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false, string baseColour = null, List<string> lineHeights = null)
+        internal static string BuildRichText(List<object> runs, float baseSize, float baseTracking, int baseWeight = 400, bool baseItalic = false, string baseColour = null, List<string> lineHeights = null, Dictionary<int, string> tagsAt = null)
         {
             var sb = new StringBuilder();
-            int line = 0;
+            int line = 0, position = 0; // in the whole text
             string lineHeight = null;
             foreach (var run in runs)
             {
@@ -1020,17 +1109,26 @@ namespace AffinityUIExporter.Editor
                 if (italicTag) sb.Append("<i>");
                 if (sizeTag) sb.Append("<size=").Append(size.ToString("0.##", CultureInfo.InvariantCulture)).Append('>');
                 if (spaceTag) sb.Append("<cspace=").Append((tracking - baseTracking).ToString("0.###", CultureInfo.InvariantCulture)).Append("em>");
+                string highlight = J.Str(run, "highlight");
+                if (highlight != null) sb.Append("<mark=").Append(highlight).Append('>');
                 int start = 0;
-                for (int i = 0; lineHeights != null && i < text.Length; i++)
+                for (int i = 0; i < text.Length; i++)
                 {
-                    if (text[i] != '\n' && text[i] != '\v') continue;
+                    string tags = null;
+                    if (lineHeights != null && (text[i] == '\n' || text[i] == '\v') && ++line < lineHeights.Count && lineHeights[line] != lineHeight)
+                    {
+                        lineHeight = lineHeights[line];
+                        tags = "<line-height=" + lineHeight + ">"; // counts from the next break on
+                    }
+                    if (tagsAt != null && tagsAt.TryGetValue(position + i, out string other)) tags += other;
+                    if (tags == null) continue;
                     AppendText(sb, text.Substring(start, i - start));
                     start = i;
-                    if (++line >= lineHeights.Count || lineHeights[line] == lineHeight) continue;
-                    lineHeight = lineHeights[line];
-                    sb.Append("<line-height=").Append(lineHeight).Append('>'); // counts from the next break on
+                    sb.Append(tags);
                 }
                 AppendText(sb, text.Substring(start));
+                position += text.Length;
+                if (highlight != null) sb.Append("</mark>");
                 if (spaceTag) sb.Append("</cspace>");
                 if (sizeTag) sb.Append("</size>");
                 if (italicTag) sb.Append("</i>");
@@ -1053,7 +1151,8 @@ namespace AffinityUIExporter.Editor
             {
                 case "Centre": case "JustifyCentre": return frame ? TextAlignmentOptions.Top : TextAlignmentOptions.Midline;
                 case "Right": case "JustifyRight": return frame ? TextAlignmentOptions.TopRight : TextAlignmentOptions.MidlineRight;
-                case "JustifyAll": case "JustifyLeft": return frame ? TextAlignmentOptions.TopJustified : TextAlignmentOptions.MidlineJustified;
+                case "JustifyAll": return frame ? TextAlignmentOptions.TopFlush : TextAlignmentOptions.MidlineFlush; // the last lines, too
+                case "JustifyLeft": return frame ? TextAlignmentOptions.TopJustified : TextAlignmentOptions.MidlineJustified;
                 default: return frame ? TextAlignmentOptions.TopLeft : TextAlignmentOptions.MidlineLeft;
             }
         }
@@ -1107,10 +1206,12 @@ namespace AffinityUIExporter.Editor
                     }
                     case "Outline":
                     {
-                        float width = Mathf.Clamp01(radius * pxToUnits);
+                        float width = Mathf.Clamp01(radius * 0.5f * pxToUnits); // of one side: TextMeshPro draws it on both sides of the edge
                         m.SetColor(ShaderUtilities.ID_OutlineColor, colour);
                         m.SetFloat(ShaderUtilities.ID_OutlineWidth, width);
-                        if (J.Str(fx, "alignment") == "Outside") m.SetFloat(ShaderUtilities.ID_FaceDilate, Mathf.Clamp01(width));
+                        string side = J.Str(fx, "alignment");
+                        if (side == "Outside") m.SetFloat(ShaderUtilities.ID_FaceDilate, width);
+                        if (side == "Inside") m.SetFloat(ShaderUtilities.ID_FaceDilate, -width);
                         m.EnableKeyword(ShaderUtilities.Keyword_Outline);
                         used = true;
                         break;

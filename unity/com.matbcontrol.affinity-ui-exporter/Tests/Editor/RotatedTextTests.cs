@@ -93,7 +93,8 @@ namespace AffinityUIExporter.Editor.Tests
             // the same effect on a straight and on two turned texts
             var effects = J.Arr(Element("Title"), "effects");
             foreach (string name in new[] { "Subtitle", "Body" }) Element(name)["effects"] = effects;
-            foreach (string name in new[] { "Title", "Subtitle", "Body" }) ((Dictionary<string, object>)J.Arr(Element(name), "runs")[0])["size"] = 60f;
+            foreach (string name in new[] { "Title", "Subtitle", "Body" }) // effects grow with the letters
+                foreach (var run in J.Arr(Element(name), "runs")) ((Dictionary<string, object>)run)["size"] = 60f;
             Element("Subtitle").Remove("gradient");
             Element("Subtitle")["rotation"] = 90f;
             Element("Body")["rotation"] = -30f;

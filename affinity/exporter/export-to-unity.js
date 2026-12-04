@@ -32,7 +32,7 @@
 // [prefab] or [prefab:Name] on repeated groups: instances of one prefab, [prefab:Name,main] on the one that defines it.
 //
 // Never saves or closes the document and never edits geometry (text frames get another height in a preview, which Affinity
-// throws away); layers hidden and effects changed for a moment during an export are restored, and so is the selection.
+// throws away); layers hidden and effects changed for a moment during an export are restored, and their steps are taken out of the history. The selection stays.
 
 const { Document, FileExportOptions, FileExportArea } = require('/document.js');
 const { Selection } = require('/selections.js');
@@ -125,26 +125,55 @@ function pathOf(node) {
   return parentPath.get(String(node.nodeId)) || safe(() => node.description, '?');
 }
 
+// A text layer that nobody named is called like its text, and square brackets in a text are no tags.
+const hasOwnName = (node) => !isText(node) || safe(() => node.userDescription, '-') !== '';
+
 function tagsOf(node) {
-  const name = safe(() => node.description, '') || '';
+  const name = hasOwnName(node) ? safe(() => node.description, '') || '' : '';
   const tags = {};
   for (const m of name.matchAll(/\[([a-z0-9]+)(?::([^\]]*))?\]/gi)) tags[m[1].toLowerCase()] = m[2] === undefined ? true : m[2];
   return tags;
 }
 
 function cleanName(node) {
-  return (safe(() => node.description, '') || '').replace(/\s*\[[^\]]*\]\s*/g, ' ').trim() || 'Layer';
+  const name = safe(() => node.description, '') || '';
+  return (hasOwnName(node) ? name.replace(/\s*\[[^\]]*\]\s*/g, ' ') : name).trim() || 'Layer';
 }
 
 function rectsOverlap(a, b) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+const isBox = (b) => !!b && isFinite(b.x) && isFinite(b.y) && b.width > 0 && b.height > 0 && Math.abs(b.x) <= 1e7;
+
 function exactBox(node) {
-  const b = safe(() => NodeApi.getExactSpreadVisibleBox(node.handle, false, false), null);
-  if (!b || !isFinite(b.x) || !isFinite(b.y) || !(b.width > 0) || !(b.height > 0) || Math.abs(b.x) > 1e7) return null;
-  return b;
+  const b = safe(() => NodeApi.getExactSpreadVisibleBox(node.handle, false, false), null), all = endlessBox(node);
+  if (!isBox(b)) return all;
+  if (!all) return b;
+  const x = Math.min(b.x, all.x), y = Math.min(b.y, all.y);
+  return { x, y, width: Math.max(b.x + b.width, all.x + all.width) - x, height: Math.max(b.y + b.height, all.y + all.height) - y };
 }
+
+// Fill layers have no limits: Affinity draws them on the whole page or artboard, and knows no exact box of them. They look like
+// empty pixel layers, which have no visible box either. -> the area that a fill layer covers, or those in a group; or null
+const endlessBoxes = new Map(); // node id -> box
+function endlessBox(node) {
+  const raster = cls(node) === 'RasterNode';
+  if (!raster && !isGroup(node)) return null;
+  const id = String(node.nodeId);
+  if (!endlessBoxes.has(id)) {
+    let box = null;
+    if (raster) {
+      const visible = safe(() => node.spreadVisibleBox, null);
+      if (isBox(visible) && !isBox(safe(() => NodeApi.getExactSpreadVisibleBox(node.handle, false, false), null))) box = visible;
+    } else if (!children(node).some((c) => /Mask/.test(cls(c)))) { // a mask limits them
+      box = children(node).filter((c) => safe(() => c.isVisible, true) !== false).map(endlessBox).find(Boolean) || null;
+    }
+    endlessBoxes.set(id, box);
+  }
+  return endlessBoxes.get(id);
+}
+const isFillLayer = (node) => cls(node) === 'RasterNode' && !!endlessBox(node);
 
 // Visible box of nodes on the screen, to 1/1000 px. Affinity fits exactly this area into the PNG of a selection, also when
 // it starts or ends between pixels.
@@ -404,6 +433,37 @@ function textPlace(node) {
   return { rect: rectOf(upright.rotation ? upright : box), rotation: upright.rotation, skewed: upright.skewed, mirrored: upright.mirrored };
 }
 
+// The stroke of letters from the character settings (not the Outline effect): { width, colour, alignment }, or null.
+function strokeOf(a) {
+  const fill = fillColour(safe(() => a.penFill, null));
+  if (!fill || (!fill.colour && !fill.gradient)) return null;
+  const line = safe(() => a.lineStyleDescriptor, null), width = safe(() => line.lineStyle.weight, 0) || 0;
+  if (!(width > 0)) return null;
+  const alignment = enumName(LineNative.StrokeAlignment, safe(() => line.strokeAlignment, null)) || 'Centre', behind = safe(() => line.isBehind, false);
+  if (behind && alignment === 'Inside') return null;
+  const half = behind && alignment === 'Centre'; // the letter covers the inner half
+  return {
+    width: half ? width / 2 : width, alignment: half ? 'Outside' : alignment, colour: fill.colour,
+    plain: !fill.gradient && enumName(LineNative.LineType, safe(() => line.lineStyle.type, null)) === 'Solid', scales: safe(() => line.isScale, false) === true,
+  };
+}
+
+// The stroke that all letters of a text have. same: false when it is on some of them only, or one TextMeshPro cannot draw.
+const letterStrokes = new Map();
+function letterStroke(node) {
+  const id = String(node.nodeId);
+  if (!letterStrokes.has(id)) letterStrokes.set(id, safe(() => {
+    const story = node.story, found = [];
+    for (let at = 0, end; at < story.length; at = end) {
+      end = Math.max(at + 1, story.getGlyphAttsRunEnd(at, story.length));
+      if (story.getText(at, end - at).trim()) found.push(strokeOf(story.getGlyphAtts(at)));
+    }
+    const stroke = found.find(Boolean) || null;
+    return { stroke, same: found.every((s) => JSON.stringify(s) === JSON.stringify(stroke)) && (!stroke || stroke.plain) };
+  }, { stroke: null, same: true }));
+  return letterStrokes.get(id);
+}
+
 function textNode(node, id) {
   const story = safe(() => node.story, null);
   const kind = cls(node) === 'FrameTextNode' ? 'frame' : 'art';
@@ -430,6 +490,7 @@ function textNode(node, id) {
     const font = a ? safe(() => a.font, null) : null;
     const fc = a ? fillColour(safe(() => a.brushFill, null)) : null;
     if (fc && fc.gradient) gradientFill = true;
+    const highlight = a ? fillColour(safe(() => a.highlightFill, null)) : null;
     noteFont(safe(() => font.postscriptName, null), safe(() => font.familyName, null), true);
     runs.push({
       text: safe(() => story.getText(pos, end - pos), ''),
@@ -437,6 +498,7 @@ function textNode(node, id) {
       size: (safe(() => a.height, 0) || 0) * scale,
       tracking: safe(() => a.characterSpacing, 0) || 0,
       colour: fc ? fc.colour : null,
+      highlight: (highlight && highlight.colour) || undefined,
     });
     pos = end;
   }
@@ -471,6 +533,10 @@ function textNode(node, id) {
   }
   for (const e of effects) {
     if (!LIVE_TEXT_FX.has(e.type)) warn(node, `text effect ${e.type} is not reproduced live yet (TextMeshPro)`);
+  }
+  const { stroke } = letterStroke(node);
+  if (stroke && !effects.some((e) => e.type === 'Outline')) {
+    effects.push({ type: 'Outline', opacity: 1, blend: 'Normal', radius: stroke.width * (stroke.scales ? scale : 1), colour: stroke.colour, alignment: stroke.alignment });
   }
   const glow = effects.find((e) => e.type === 'OuterGlow');
   if (glow && runs.length) glow.near = safe(() => glowNear(node, runs[0].size), undefined);
@@ -554,6 +620,9 @@ function liveTextBlockers(node) {
   if (painted.length && (reasons.length || !textPaint(node))) reasons.push(...painted);
   const blend = blendOf(node);
   if (blend !== 'Normal') reasons.push('blend ' + blend);
+  const { stroke, same } = letterStroke(node);
+  if (!same) reasons.push('stroke on some of the letters');
+  else if (stroke && visibleEffects(node).some((e) => effectType(e) === 'Outline')) reasons.push('stroke and outline');
   const place = textPlace(node);
   if (place.skewed) reasons.push('skewed');
   if (place.mirrored) reasons.push('mirrored');
@@ -729,31 +798,63 @@ function effectChanges(nodes) {
   return changes;
 }
 
-// Runs fn while hidden layers are shown.
-function withShown(doc, layers, fn) {
-  if (!layers.length) return fn();
-  const setVisible = (visible) => doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, layers), visible));
-  try {
-    setVisible(true);
-    return fn();
-  } finally {
-    setVisible(false);
-  }
+// ---------------------------------------------------------------- changes for the moment of the export
+
+// <changes> Tested by tools/test-anchors.mjs with a model of a document.
+// Affinity saves pictures of the document as it is, without previews, so layers are hidden and effects changed for real. Every
+// such change is one step that is undone afterwards: the steps of the designer stay, and nothing piles up in the history.
+// Affinity also draws the open document again after every command, so commands that belong together are one.
+const openChanges = []; // the latest one last
+let changedForNow = false;
+
+function runAsOne(doc, commands) {
+  const builder = CompoundCommandBuilder.create();
+  for (const command of commands) builder.addCommand(command);
+  doc.executeCommand(builder.createCommand());
 }
 
-// Runs fn while the effects are changed. Affinity draws the open document again after every command, so all changes are one.
+// -> a function that takes the change back; the latest change goes first. opposite: () => commands that do the same, in case
+// the last step of the history is another one.
+function changeForNow(doc, commands, opposite) {
+  const before = doc.history.position;
+  runAsOne(doc, commands);
+  changedForNow = true;
+  const change = { position: doc.history.position, name: doc.undoDescription };
+  if (change.position === before) for (const c of openChanges) c.position--; // the history is full and lost its oldest step
+  openChanges.push(change);
+  return () => {
+    openChanges.splice(openChanges.indexOf(change), 1);
+    if (doc.history.position === change.position && doc.undoDescription === change.name) doc.undo();
+    else runAsOne(doc, opposite());
+  };
+}
+
+function withChange(doc, commands, opposite, fn) {
+  if (!commands.length) return fn();
+  const takeBack = changeForNow(doc, commands, opposite);
+  try { return fn(); } finally { takeBack(); }
+}
+
+// The undone changes could still be repeated, which would hide layers of the designer. Any new step drops them, and setting the
+// selection that is there anyway changes nothing.
+function dropUndoneChanges(doc) {
+  if (changedForNow && doc.canRedo) doc.executeCommand(DocumentCommand.createSetSelection(doc.selection));
+  changedForNow = false;
+}
+// </changes>
+
+const visibility = (doc, layers, visible) => (layers.length ? [DocumentCommand.createSetVisibility(Selection.create(doc, layers), visible)] : []);
+
+// Runs fn while hidden layers are shown.
+const withShown = (doc, layers, fn) => withChange(doc, visibility(doc, layers, true), () => visibility(doc, layers, false), fn);
+
+// Runs fn while the effects are changed.
 function withEffects(doc, changes, fn) {
   if (!changes.length) return fn();
   const current = ({ node, type, index }) => node.layerEffectsInterface.effects.filter((fx) => effectType(fx) === type)[index];
-  const set = (list) => {
-    const builder = CompoundCommandBuilder.create();
-    for (const [{ node, type, index }, fx] of list) {
-      builder.addCommand(type === 'OuterGlow'
-        ? DocumentCommand.createSetOuterGlowLayerEffect(Selection.create(doc, node), fx)
-        : DocumentCommand.createSetOuterShadowLayerEffect(Selection.create(doc, node), fx, index));
-    }
-    doc.executeCommand(builder.createCommand());
-  };
+  const set = (list) => list.map(([{ node, type, index }, fx]) => (type === 'OuterGlow'
+    ? DocumentCommand.createSetOuterGlowLayerEffect(Selection.create(doc, node), fx)
+    : DocumentCommand.createSetOuterShadowLayerEffect(Selection.create(doc, node), fx, index)));
   const originals = changes.map(({ effect }) => [effect, current(effect).clone()]);
   const changed = changes.map(({ effect, colour, hide, keepBox }) => {
     const fx = current(effect).clone();
@@ -765,12 +866,7 @@ function withEffects(doc, changes, fn) {
     }
     return [effect, fx];
   });
-  try {
-    set(changed);
-    return fn();
-  } finally {
-    set(originals);
-  }
+  return withChange(doc, set(changed), () => set(originals), fn);
 }
 
 // ---------------------------------------------------------------- buttons
@@ -821,12 +917,12 @@ function collectComponents(roots) {
 const componentOf = (node) => { const c = components.get(String(node.nodeId)); return c && !c.problem ? c : null; };
 
 // Hidden layers of a component become inactive objects: instances that show other layers have the same structure then.
-const inactive = new Set(), shownLayers = [];
+const inactive = new Set(), shownLayers = [], hideShownLayers = [];
 const hiddenParts = (container) => children(container).filter((n) => safe(() => n.isVisible, true) === false && !tagsOf(n).mock && tagsOf(n).fill === undefined &&
   !(stateOf(n) && tagsOf(container).button !== undefined) && exactBox(n));
 function showParts(doc, nodes) {
   if (!nodes.length) return;
-  doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, nodes), true));
+  hideShownLayers.push(changeForNow(doc, visibility(doc, nodes, true), () => visibility(doc, nodes, false)));
   shownLayers.push(...nodes);
   for (const n of nodes) { inactive.add(String(n.nodeId)); offstage.add(String(n.nodeId)); }
 }
@@ -1052,7 +1148,9 @@ function splitByAnchor(items, W, H, auto = true, resizes = BOTH_AXES) {
 }
 
 // A container group spreads its content over the screen (a HUD) when there is a hole inside: boxes = its layers.
-// Windows (a background covers them) and rows of cards have none and stay one piece.
+// Windows (a background covers them) and rows of cards have none and stay one piece. A hole is an empty strip from one side to
+// the other, or a large empty area.
+const HOLE = 0.3; // of the area of the group
 function hasHole(boxes, box) {
   const hole = (axis, size) => {
     let end = box[axis], widest = 0;
@@ -1062,8 +1160,29 @@ function hasHole(boxes, box) {
     }
     return widest >= 0.15 * box[size];
   };
-  return hole('x', 'w') || hole('y', 'h');
+  return hole('x', 'w') || hole('y', 'h') || largestGap(boxes, box) >= HOLE * box.w * box.h;
 }
+
+// area of the largest rectangle in box that no other box touches
+function largestGap(boxes, box) {
+  const inside = boxes.filter((b) => b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y);
+  const lines = (axis, size) => [...new Set([box[axis], box[axis] + box[size], ...inside.flatMap((b) => [b[axis], b[axis] + b[size]])])]
+    .filter((v) => v >= box[axis] && v <= box[axis] + box[size]).sort((a, b) => a - b);
+  const xs = lines('x', 'w'), ys = lines('y', 'h');
+  const height = new Array(xs.length - 1).fill(0); // of the empty columns above the current row
+  let best = 0;
+  for (let r = 0; r + 1 < ys.length; r++) {
+    for (let c = 0; c + 1 < xs.length; c++) {
+      const taken = inside.some((b) => b.x < xs[c + 1] && b.x + b.w > xs[c] && b.y < ys[r + 1] && b.y + b.h > ys[r]);
+      height[c] = taken ? 0 : height[c] + ys[r + 1] - ys[r];
+    }
+    for (let from = 0; from < height.length; from++) {
+      for (let to = from, low = Infinity; to < height.length && (low = Math.min(low, height[to])) > 0; to++) best = Math.max(best, low * (xs[to + 1] - xs[from]));
+    }
+  }
+  return best;
+}
+
 // Finds out how the pixels of a text are coloured. points: { x, y, c: [r, g, b] }, 0 to 255
 // -> { colour }, { direction, start, end, stops: [[0..1, colour], ...] } for a linear gradient (positions are projections on
 // the direction), or null when the colour depends on something else (inner shadows, several colours, other gradients).
@@ -1276,7 +1395,7 @@ const tagOfNodes = (nodes) => nodes.map((n) => parseAnchorTags(tagsOf(n))).find(
 // which says nothing about where the layer belongs.
 function shapeBox(node) {
   const v = exactBox(node);
-  const b = v && safe(() => node.spreadBaseBox, null);
+  const b = v && !endlessBox(node) && safe(() => node.spreadBaseBox, null);
   if (!b || !(b.width > 0) || !(b.height > 0)) return v;
   const x = Math.max(b.x, v.x), y = Math.max(b.y, v.y);
   const width = Math.min(b.x + b.width, v.x + v.width) - x, height = Math.min(b.y + b.height, v.y + v.height) - y;
@@ -1402,6 +1521,7 @@ function beginScreen(root, artboard, box) {
   entryNodes = new Map();
   mocks = [];
   fontsUsed = new Map();
+  endlessBoxes.clear();
 }
 
 // export area of the current screen
@@ -1461,8 +1581,10 @@ function isPainting(node, top = true) {
 
 // The layers of the screen that belong to the scene behind the UI, see sceneEnd.
 function findScene(layers) {
+  const onlyFills = (n) => isFillLayer(n) || (isGroup(n) && !!endlessBox(n) && children(n).every((c) => safe(() => c.isVisible, true) === false || !exactBox(c) || onlyFills(c)));
   const items = layers.map((n) => {
     if (!isPainting(n)) return { painting: false };
+    if (onlyFills(n) && !tagsOf(n).mock) return { painting: true, filled: 0, opaque: 0 }; // darkens what is below for the UI, or lies between paintings
     if (tagsOf(n).mock) return { painting: true, filled: 1, opaque: 0 };
     const { filled, opaque } = screenCoverage(n);
     return { painting: true, filled, opaque: blendOf(n) === 'Normal' ? opaque : 0 };
@@ -1709,13 +1831,18 @@ function writeText(path, text) {
   f.close();
 }
 
+// Affinity only saves layers that are selected. A preview selects them, so the designer's selection stays.
 function exportNodes(doc, nodes, file, rect) {
-  doc.selection = Selection.create(doc, nodes);
-  const area = FileExportArea.createForSelection(doc.selection);
-  const opts = FileExportOptions.createWithPresetName('PNG');
-  // the closest whole size: Affinity's own choice is up to a pixel larger and would stretch the picture
-  const pixels = (v) => Math.max(1, Math.round(v * CONFIG.bakeScale));
-  return collectExportError(doc.export(file, opts, area, { width: pixels(rect.w), height: pixels(rect.h) }));
+  doc.executeCommand(DocumentCommand.createSetSelection(Selection.create(doc, nodes)), true);
+  try {
+    const area = FileExportArea.createForSelection(doc.selection);
+    const opts = FileExportOptions.createWithPresetName('PNG');
+    // the closest whole size: Affinity's own choice is up to a pixel larger and would stretch the picture
+    const pixels = (v) => Math.max(1, Math.round(v * CONFIG.bakeScale));
+    return collectExportError(doc.export(file, opts, area, { width: pixels(rect.w), height: pixels(rect.h) }));
+  } finally {
+    doc.clearPreviews();
+  }
 }
 
 function collectExportError(records) {
@@ -1751,18 +1878,10 @@ function withScreenAlone(doc, keepNodes, keepFill, fn) {
       hidden.push(c);
     }
   })(screen.root);
-  const setVisible = (list, visible) => { if (list.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, list), visible)); };
   const artboard = screen.artboard;
   const savedFill = artboard && !keepFill && hasVisibleFill(artboard) ? artboard.brushFillDescriptor : null;
-  try {
-    setVisible(hidden, false);
-    if (savedFill) doc.executeCommand(DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), FillDescriptor.createNone()));
-    doc.selection = null;
-    return fn();
-  } finally {
-    if (savedFill) doc.executeCommand(DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), savedFill));
-    setVisible(hidden, true);
-  }
+  const set = (visible, fill) => visibility(doc, hidden, visible).concat(savedFill ? DocumentCommand.createSetBrushFill(Selection.create(doc, artboard), fill) : []);
+  return withChange(doc, set(false, FillDescriptor.createNone()), () => set(true, savedFill), fn);
 }
 
 const screenPixels = () => (CONFIG.bakeScale === 1 ? null : { width: Math.round(screen.w * CONFIG.bakeScale), height: Math.round(screen.h * CONFIG.bakeScale) });
@@ -1854,7 +1973,8 @@ function exportScreen(doc, dir, name) {
     showParts(doc, groups.flatMap(hiddenParts)); // one command for most of them, because Affinity draws the document after each
     return writeScreen(doc, dir, name);
   } finally {
-    if (shownLayers.length) doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, shownLayers.splice(0)), false));
+    while (hideShownLayers.length) hideShownLayers.pop()();
+    shownLayers.length = 0;
   }
 }
 
@@ -1899,7 +2019,7 @@ function writeScreen(doc, dir, name) {
     if (r.background) {
       r.rect = wholeScreen;
       r.error = exportArtboardBackground(doc, path);
-    } else if (r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes)) {
+    } else if (r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes) || r.nodes.some(endlessBox)) {
       r.rect = wholeScreen;
       r.error = exportNodesAsSpread(doc, r.nodes, path);
     } else {
@@ -1993,15 +2113,8 @@ function writeScreen(doc, dir, name) {
     mockEntries.push({ name, rect, image: file, scale: CONFIG.bakeScale });
   }
   if (CONFIG.exportPreview) {
-    const preview = () => {
-      doc.selection = null;
-      doc.export(assets + '/_preview.png', FileExportOptions.createWithPresetName('PNG'), screenArea(), screenPixels());
-    };
-    if (shownLayers.length) {
-      const setVisible = (visible) => doc.executeCommand(DocumentCommand.createSetVisibility(Selection.create(doc, shownLayers), visible));
-      setVisible(false);
-      try { preview(); } finally { setVisible(true); }
-    } else preview();
+    withChange(doc, visibility(doc, shownLayers, false), () => visibility(doc, shownLayers, true),
+      () => doc.export(assets + '/_preview.png', FileExportOptions.createWithPresetName('PNG'), screenArea(), screenPixels()));
   }
 
   const fonts = [...fontsUsed.values()].map((f) => Object.assign(f, { installed: isFontInstalled(f.ps) }));
@@ -2121,7 +2234,6 @@ function main() {
   const doc = CONFIG.documentTitle ? Document.all.find((d) => d.title === CONFIG.documentTitle) : Document.current;
   if (!doc) throw new Error(CONFIG.documentTitle ? 'Document not open: ' + CONFIG.documentTitle : 'No open document');
 
-  const originalSelection = doc.selection;
   const spread = doc.currentSpread;
   const artboards = children(spread).filter(isArtboard).filter((a) => safe(() => a.isVisible, true) !== false && !tagsOf(a).mock);
   if (CONFIG.dialog && !askSettings(doc, spread, artboards)) return { ok: false, cancelled: true };
@@ -2162,15 +2274,10 @@ function main() {
       screen.fill = true;
       screens.push(exportScreen(doc, dir, exportName));
     }
+    // persistent ids, one undo step
+    if (CONFIG.writeIds && pendingTags.length) runAsOne(doc, pendingTags.map(([node, id]) => DocumentCommand.createSetTagValueForKey(Selection.create(doc, node), CONFIG.idKey, id)));
   } finally {
-    doc.selection = originalSelection.length ? originalSelection : null;
-  }
-
-  // persistent ids, one undo step
-  if (CONFIG.writeIds && pendingTags.length) {
-    const builder = CompoundCommandBuilder.create();
-    for (const [node, id] of pendingTags) builder.addCommand(DocumentCommand.createSetTagValueForKey(Selection.create(doc, node), CONFIG.idKey, id));
-    doc.executeCommand(builder.createCommand());
+    dropUndoneChanges(doc);
   }
 
   return {

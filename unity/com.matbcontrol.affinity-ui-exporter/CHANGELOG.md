@@ -8,14 +8,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 
 - Rotated text stays live and keeps its angle, also in rotated groups. Its shadow falls in the same direction as in the design.
 - Text frames keep their vertical alignment: top, middle or bottom. Their text always started at the top.
+- Highlights behind parts of a text (`AffinityTextHighlight`), and the stroke of letters from the character settings.
+- Text that is justified with its last line in the middle, on the right, or over the whole width.
+- Fill layers, for example one that darkens the game behind a window. They were left out.
 
 ### Changed
 
 - Skewed and mirrored text becomes a sprite instead of straight live text. Tag the layer `[live]` to keep it as text.
+- An export no longer fills the undo history of the document. It left up to dozens of steps, and now at most one, plus one for new ids.
 
 ### Fixed
 
 - Texts whose shadows only differ in their direction no longer share one material.
+- Outlines of live text are as wide as in the design. They were up to twice as wide.
+- A screen whose layers are all in one group adapts to other proportions, also when a wide bar lies at the top.
+- Texts in square brackets, like `[ 35 ]`, keep their name, and are no tags.
+- A text with a gradient that becomes a sprite loses its TextMesh Pro component.
 - The first line of text frames lies where Affinity draws it with every font. It was about a pixel too high at 32 px with Roboto.
 - Lines of different font sizes, like a title with text below it, have the same distances as in Affinity.
 - The spaces before and after a paragraph are not added any more; Affinity uses the larger one by default. Line breaks inside a

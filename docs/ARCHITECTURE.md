@@ -45,10 +45,11 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    them; the report warns if it overlaps them. With no decoration below it at all, it is baked on its own and drawn
    as Normal.
    Exporting a selection renders these modes as Normal, so runs containing them are rendered as the whole spread with
-   every other layer hidden for the moment of the export (visibility is restored); the importer trims the borders.
-4. **Bake** each run: the run's layers become the document selection, and the union of their exact visible boxes is
+   every other layer hidden for the moment of the export (see [Changes during the export](#changes-during-the-export)); the importer
+   trims the borders.
+4. **Bake** each run: a preview selects the run's layers, and the union of their exact visible boxes is
    exported as PNG at `bakeScale`. Affinity fits this area into the PNG exactly, also when it starts between pixels, so the
-   rect in the file is fractional too; the PNG gets the closest whole size. The user's selection is restored afterwards.
+   rect in the file is fractional too; the PNG gets the closest whole size.
 5. **Ids**: each exported element gets a persistent id from the layer tag `unity.id`; missing or duplicated ids are
    generated and written back in one undo step.
 6. **Fonts**: every font used by live or baked text is checked against the fonts Affinity can see; missing fonts are
@@ -70,6 +71,10 @@ how much of it is opaque. From the bottom up, the scene is:
 When an opaque painting is the topmost layer, it is a reference picture laid over the UI: it is skipped with a warning, and the
 layers below it are exported. The rules are in `sceneEnd` and tested by `tools/test-anchors.mjs`.
 
+Fill layers have no limits: the exact box of the SDK is as invalid as that of an empty pixel layer, but their visible box is the page
+(`endlessBox`). They are rendered as the whole screen. Between paintings a fill layer belongs to the scene; at the end of the row it
+darkens the scene for the UI and is exported.
+
 ### Anchors
 
 The SDK has no getter for layer constraints, so anchors are inferred from the boxes of the elements, without their shadows
@@ -84,8 +89,9 @@ apply to the top level of a full screen and, recursively, to groups that change 
 3. A cluster within 10% of one edge, and more than twice as far from the other, belongs to that **edge**. At an edge, the
    other axis follows the nearest third of the screen; away from all edges both axes are **centred**. Clusters larger than
    80% of an axis are centred on it.
-4. A container group covering at least 80% of an axis stretches on it when there is a gap of at least 15% between its
-   layers (a HUD). It is clustered by its layers, not by its empty bounding box.
+4. A container group covering at least 80% of an axis stretches on it when there is a gap between its layers (a HUD): an empty
+   strip of at least 15% from one side to the other, or an empty rectangle of at least 30% of its area. It is clustered by its
+   layers, not by its empty bounding box.
 5. Tags win, and also move the untagged members of the cluster.
 
 Decoration runs are split by the same rules: one sprite per anchor, as long as overlapping layers keep their order. A layer
@@ -115,9 +121,21 @@ need nothing.
   the gamma UI buffer.
 - **Live text**: the same colour, for all modes. `near` tells how strong a glow is close to the letters.
 
-While the pictures are rendered, the effects are changed in the document and then restored. Affinity draws an open document again
+While the pictures are rendered, the effects are changed in the document. Affinity draws an open document again
 after every command, so the changes of all layers are one command: one pass for all sprites, one for the layers without their
 effects, and one each for the first effects, the second effects and so on.
+
+### Changes during the export
+
+The designer's history and selection stay as they are:
+
+- `doc.export` uses the selection of a preview, so selecting the layers of a sprite leaves no step. A new preview replaces the one before.
+- It does **not** use the visibility and the effects of a preview. These are changed for real (`changeForNow`), each time as one
+  compound command, which is one step, and Affinity does not merge it with the step before. Afterwards the step is undone, the latest
+  first. When the last step of the history is another one, commands that do the opposite are used instead.
+- The undone step could still be repeated, which would hide layers. Any new step drops it: the new ids, or else
+  `dropUndoneChanges`, which sets the selection that is there anyway.
+- A full history loses its oldest step with every command, also when the command is undone.
 
 ### Buttons and bars
 
@@ -246,7 +264,7 @@ it the element keeps its distance to the parent's top-left corner.
   "textKind": "art|frame",                   // art text: rect is the text box; frame text: rect is the frame
   "text": "full text, \n between paragraphs",
   "runs": [ { "text": "...", "font": { "ps": "...", "family": "...", "weight": 700, "italic": false },
-              "size": 42, "tracking": 0, "colour": "#..." } ],
+              "size": 42, "tracking": 0, "colour": "#...", "highlight": "#..." } ],   // highlight optional (since 1.2)
   "align": "Left|Centre|Right|JustifyLeft|...",
   "valign": "Middle|Bottom",                 // optional, frames only (since 1.2)
   "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true,
@@ -282,7 +300,7 @@ names and hierarchy path, which Unity recomputes on every import (explicit ident
 ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
 prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
 ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
-`CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+`CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityTextHighlight`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
 
 **Nested prefabs.** A group with `prefab` is an instance of `Components/<Name>.prefab` in the folder of the screens. `AffuiPrefabSync` first
 updates these prefabs from the groups that define them, inner ones before outer ones, like it updates a screen. Then it writes the screens:
@@ -344,9 +362,15 @@ Template contents:
   kerning turned off: the kerning pairs of dynamic font assets can carry garbage lookup flags, which make TMP ignore the
   character spacing between them. Paragraph spacing maps to `paragraphSpacing`; see [Lines of text](#lines-of-text) for where
   the lines lie. Effects map to the TMP SDF material: outer shadow / glow
-  → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
-  units (`samplingPointSize / (gradientScale × fontSize)` per pixel). The underlay cannot reach further than the padding of the
+  → underlay, outline and the stroke of letters → outline, with sizes converted from pixels to SDF
+  units (`samplingPointSize / (gradientScale × fontSize)` per pixel). TMP draws an outline on both sides of the edge, so it gets
+  half of the width, and the face dilate moves the edge outside or inside by the same amount. The underlay cannot reach further than the padding of the
   font atlas, so the opacity of a glow is set to give the average of `near` close to the letters.
+- **highlight** → `<mark>` tags and an `AffinityTextHighlight` component. TMP adds the quads of highlights after those of the letters,
+  and without a scale for the distance field, which makes them half transparent. The component sets the scale and changes the order
+  of the triangles whenever TMP builds the mesh, so the letters are drawn last.
+- **justified text** → `Justified`, or `Flush` when the last lines are justified, too. For last lines in the middle or on the right, the
+  importer finds where the last line of every paragraph starts, with the widths of the glyphs, and puts an `<align>` tag there.
 - **gradient** → a material with a ramp texture (keyword `AFFINITY_GRADIENT` of the text shader) and an `AffinityTextGradient`
   component, which writes every vertex's position on the gradient into the second UV channel whenever TMP builds the mesh. The
   gradient belongs to the rect, so it stays in place when code changes the text. TMP's own vertex gradient is not used: it
@@ -377,6 +401,6 @@ get different results for anything translucent. `AffinityGammaUIFeature` (URP 17
 
 The repository's tools compare Affinity's `_preview.png` with a render of the imported prefab
 (`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.61/255 (a choice screen with
-large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.52/255 and 1.43/255. Compression and
+large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.16/255 and 1.24/255. Compression and
 reduced sprites account for 0.01 to 0.2 of that. A Linear URP project with
 the gamma UI feature gives the same within 0.03/255.

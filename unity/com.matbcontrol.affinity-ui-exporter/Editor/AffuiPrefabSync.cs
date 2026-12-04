@@ -162,7 +162,7 @@ namespace AffinityUIExporter.Editor
             return list;
         }
 
-        private static readonly Type[] StructuralComponents = { typeof(Image), typeof(TextMeshProUGUI), typeof(AffinityFill), typeof(AffinityTextGradient), typeof(AffinityCover) };
+        private static readonly Type[] StructuralComponents = { typeof(Image), typeof(TextMeshProUGUI), typeof(AffinityFill), typeof(AffinityTextGradient), typeof(AffinityTextHighlight), typeof(AffinityCover) };
 
         // the same objects with the same components in the same order; names, pictures, texts and sizes can differ
         private static bool SameStructure(AffinityNode a, AffinityNode b, AffinityNode top)
@@ -311,7 +311,7 @@ namespace AffinityUIExporter.Editor
         private static readonly string[] LayoutProperties = { "m_AnchorMin", "m_AnchorMax", "m_AnchoredPosition", "m_SizeDelta", "m_Pivot", "m_LocalScale", "m_LocalRotation" };
         private static readonly string[] ObjectProperties = { "m_Name", "m_IsActive" };
         private static readonly string[] ButtonProperties = { "m_SpriteState", "m_Transition" };
-        private static readonly string[] OverriddenComponents = { nameof(Image), nameof(TextMeshProUGUI), nameof(AffinityFill), nameof(AffinityTextGradient), nameof(AffinityCover) };
+        private static readonly string[] OverriddenComponents = { nameof(Image), nameof(TextMeshProUGUI), nameof(AffinityFill), nameof(AffinityTextGradient), nameof(AffinityTextHighlight), nameof(AffinityCover) };
 
         // design: the group that defines the prefab, src: the group this instance stands for, dst: the instance. All three have the
         // same structure. What is equal in both groups comes from the prefab, with the changes programmers made there.
@@ -413,6 +413,11 @@ namespace AffinityUIExporter.Editor
             // a layer can change kind (text <-> baked image): only one Graphic fits on an object
             if (!src.TryGetComponent<AffinityFill>(out _) && dst.TryGetComponent<AffinityFill>(out var staleFill))
                 Object.DestroyImmediate(staleFill); // before its Image
+            // before the TextMeshPro component of a text that became a sprite: they need it, so Unity would not remove it
+            if (!src.TryGetComponent<AffinityTextGradient>(out _) && dst.TryGetComponent<AffinityTextGradient>(out var staleGradient))
+                Object.DestroyImmediate(staleGradient);
+            if (!src.TryGetComponent<AffinityTextHighlight>(out _) && dst.TryGetComponent<AffinityTextHighlight>(out var staleHighlight))
+                Object.DestroyImmediate(staleHighlight);
             foreach (var type in Graphics)
                 if (!src.TryGetComponent(type, out _) && dst.TryGetComponent(type, out var stale))
                     Object.DestroyImmediate(stale);
@@ -423,10 +428,8 @@ namespace AffinityUIExporter.Editor
                 Object.DestroyImmediate(staleCover);
                 CopyLayout(src.transform, dst.transform);
             }
-            if (!src.TryGetComponent<AffinityTextGradient>(out _) && dst.TryGetComponent<AffinityTextGradient>(out var staleGradient))
-                Object.DestroyImmediate(staleGradient); // before a text that became a sprite loses its TMP component
 
-            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityTextGradient), typeof(AffinityFill), typeof(AffinityNode) }))
+            foreach (var type in Graphics.Concat(new[] { typeof(CanvasGroup), typeof(AffinityCover), typeof(AffinityTextGradient), typeof(AffinityTextHighlight), typeof(AffinityFill), typeof(AffinityNode) }))
             {
                 bool inDesign = src.TryGetComponent(type, out var s);
                 bool present = dst.TryGetComponent(type, out var d);

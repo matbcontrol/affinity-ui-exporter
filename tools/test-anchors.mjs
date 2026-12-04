@@ -1,12 +1,48 @@
-// Tests of the exporter's anchor rules (the pure block between <anchors> and </anchors>), no Affinity needed.
+// Tests of the exporter's rules (the pure block between <anchors> and </anchors>) and of the changes it makes to a document for a
+// moment (between <changes> and </changes>), no Affinity needed.
 // Usage: node tools/test-anchors.mjs
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap } = new Function(`${block}\nreturn { ${names} };`)();
+
+const changes = source.match(/\/\/ <changes>[\s\S]*?\/\/ <\/changes>/)[0];
+
+// A document as far as the changes need it: a set of hidden layers and a history that drops its oldest step when it is full.
+// Commands are [name, what to do, what undoes it].
+function model(limit = Infinity) {
+  const steps = [], hidden = new Set();
+  let position = 0;
+  const doc = {
+    hidden, selection: 'selection', history: { get position() { return position; } },
+    get undoDescription() { return steps[position - 1].name; },
+    get canRedo() { return position < steps.length; },
+    executeCommand(step) {
+      steps.length = position;
+      step.run();
+      steps.push(step);
+      if (steps.length > limit) steps.shift();
+      position = steps.length;
+    },
+    undo() { steps[--position].undo(); },
+    names: () => steps.slice(0, position).map((s) => s.name),
+  };
+  class CompoundCommandBuilder {
+    list = [];
+    static create() { return new CompoundCommandBuilder(); }
+    addCommand(c) { this.list.push(c); }
+    createCommand() { return { name: this.list[0].name, run: () => this.list.forEach((c) => c.run()), undo: () => [...this.list].reverse().forEach((c) => c.undo()) }; }
+  }
+  const DocumentCommand = { createSetSelection: () => ({ name: 'select', run() {}, undo() {} }) };
+  const api = new Function('CompoundCommandBuilder', 'DocumentCommand', `${changes.split('const visibility =')[0]}\nreturn { withChange, dropUndoneChanges };`)(CompoundCommandBuilder, DocumentCommand);
+  const hide = (layer) => ({ name: 'visibility', run: () => hidden.add(layer), undo: () => hidden.delete(layer) });
+  const show = (layer) => ({ name: 'visibility', run: () => hidden.delete(layer), undo: () => hidden.add(layer) });
+  const own = (name) => doc.executeCommand({ name, run() {}, undo() {} });
+  return { doc, own, hide, show, ...api, hidden: (layers, fn) => api.withChange(doc, layers.map(hide), () => layers.map(show), fn) };
+}
 
 const W = 1920, H = 1080;
 const item = (x, y, w, h, extra = {}) => ({ box: { x, y, w, h }, tag: null, ...extra });
@@ -244,6 +280,23 @@ const tests = {
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 2), true); // half a pixel of the document is one of the sprite
     assert.equal(onSameGrid({ x: 10.25, y: 20, w: 100.4, h: 40 }, normal, 1), false);
   },
+  'a HUD has a large empty area, a window has none'() {
+    const screen = { x: 0, y: 0, w: 1600, h: 900 }, box = (x, y, w, h) => ({ x, y, w, h });
+    const wideBar = box(300, 0, 1000, 80), cards = box(0, 120, 260, 340), quest = box(1150, 420, 450, 480), counter = box(620, 110, 420, 160);
+    assert.equal(hasHole([wideBar, cards, quest, counter], screen), true); // the bar lies above all columns
+    assert.equal(hasHole([box(0, 0, 1600, 900), cards, quest], screen), false); // a background
+    const row = [0, 1, 2, 3].map((i) => box(i * 410, 200, 370, 500));
+    assert.equal(hasHole([...row, box(400, 0, 800, 150), box(500, 750, 600, 150)], screen), false);
+    assert.equal(hasHole([box(0, 0, 1600, 120), box(200, 160, 1200, 560), box(500, 780, 600, 120)], screen), false); // a title, a panel, buttons
+  },
+  'the largest gap between boxes'() {
+    const area = { x: 10, y: 20, w: 100, h: 100 }, box = (x, y, w, h) => ({ x, y, w, h });
+    assert.equal(largestGap([], area), 10000);
+    assert.equal(largestGap([area], area), 0);
+    assert.equal(largestGap([box(10, 20, 100, 40)], area), 6000);
+    assert.equal(largestGap([box(50, 60, 20, 20)], area), 4000); // a strip on one side of the box in the middle
+    assert.equal(largestGap([box(-50, -50, 500, 90), box(500, 500, 10, 10)], area), 8000); // boxes reach out of the area
+  },
   'spaces between paragraphs'() {
     const gaps = (settings) => { const g = paragraphSpacing({ before: 30, after: 12, sum: false, beforeMode: 'OnlyBetweenParagraphs', sameStyle: null, ...settings }); return [g.between, g.top || 0]; };
     assert.deepEqual(gaps({}), [30, 0]); // the larger one
@@ -296,6 +349,42 @@ const tests = {
     const p = turnBack({ x: 300, y: 220 }, box, 90); // a quarter clockwise puts the right end below the middle
     assert.deepEqual([Math.round(p.x), Math.round(p.y)], [400, 120]);
     assert.deepEqual(turnBack({ x: 1, y: 2 }, box, 0), { x: 1, y: 2 });
+  },
+  'changes for a moment leave no steps in the history'() {
+    const m = model();
+    m.own('first');
+    m.own('second');
+    const result = m.hidden(['a', 'b'], () => m.hidden(['c'], () => [...m.doc.hidden].join('')));
+    assert.equal(result, 'abc');
+    assert.deepEqual([[...m.doc.hidden], m.doc.names()], [[], ['first', 'second']]);
+    assert.throws(() => m.hidden(['a'], () => { throw new Error('export failed'); }), /export failed/);
+    assert.deepEqual([[...m.doc.hidden], m.doc.names()], [[], ['first', 'second']]);
+    m.dropUndoneChanges(m.doc); // nothing that could be repeated
+    assert.deepEqual([m.doc.canRedo, m.doc.names()], [false, ['first', 'second', 'select']]);
+    m.dropUndoneChanges(m.doc);
+    assert.equal(m.doc.names().length, 3);
+  },
+  'an export without changes keeps the steps that can be repeated'() {
+    const m = model();
+    m.own('first');
+    m.own('undone by the designer');
+    m.doc.undo();
+    assert.equal(m.hidden([], () => 1), 1);
+    m.dropUndoneChanges(m.doc);
+    assert.deepEqual([m.doc.canRedo, m.doc.names()], [true, ['first']]);
+  },
+  'a full history only loses its oldest steps'() {
+    const m = model(5);
+    for (const name of ['1', '2', '3', '4', '5']) m.own(name);
+    m.hidden(['a'], () => { m.hidden(['b'], () => {}); m.hidden(['c'], () => {}); });
+    assert.deepEqual([...m.doc.hidden], []);
+    assert.deepEqual(m.doc.names(), ['3', '4', '5']);
+  },
+  'a step of somebody else is never undone'() {
+    const m = model();
+    m.own('first');
+    m.hidden(['a'], () => m.own('in between'));
+    assert.deepEqual([[...m.doc.hidden], m.doc.names()], [[], ['first', 'visibility', 'in between', 'visibility']]);
   },
   'layers of the same place stay one sprite'() {
     assert.deepEqual(splitByAnchor([item(700, 400, 50, 50), item(900, 500, 50, 50), item(1100, 600, 50, 50)], W, H), [[0, 1, 2]]);
