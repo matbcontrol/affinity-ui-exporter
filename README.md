@@ -12,7 +12,7 @@ The same prefab on screens of other proportions:
 
 The spark behind the title is an Add layer over a bright area, one of the known [limitations](#limitations).
 
-- **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, rotation (since 1.2), shadow, glow, outline and linear gradients.
+- **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, rotation, highlights and the stroke of letters (all since 1.2), shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
 - **Screens adapt to other resolutions**: elements are anchored to the edges, corners or middle of the screen by their position in the layout (or by layer name tags), and backgrounds cover the screen.
 - **Buttons and bars** come out working when the designer tags them, with hover, pressed and disabled looks from the design (since 1.1).
@@ -142,7 +142,8 @@ current selection", which changes nothing. When the history is full, every chang
 Automatic rules:
 - the painted scene behind the UI is a mock-up and not exported: full-screen pictures and effects (fog, light, darkening)
   from the bottom up, and everything an opaque full-screen picture hides, such as an older version of the UI. The report
-  lists these layers; tag one `[bake]` to keep it. Unity gets the scene as one picture for alignment checks;
+  lists these layers; tag one `[bake]` to keep it. Unity gets the scene as one picture for alignment checks. A fill layer on top of the
+  scene belongs to the UI: it darkens the game behind a window (since 1.2);
 - text with effects TextMeshPro cannot reproduce (inner shadow, inner glow, gradients that are not linear, a gradient over
   parts of different colours, a non-normal blend mode) is baked;
 - groups with masks, adjustments or effects are baked whole; the report says when they contained text;
@@ -200,7 +201,7 @@ Affinity does not let scripts read layer constraints, so the exporter infers anc
 - elements that overlap or stand next to each other move together: a badge stays on its panel, a row of cards keeps its
   spacing; lights and shadows (Add, Screen, Multiply) follow what they lie on;
 - backgrounds keep their proportions and cover the screen; bars as wide or high as the screen stretch;
-- a group that is spread over the screen with a gap inside (a HUD) stretches, and its content is anchored within it;
+- a group that is spread over the screen with a large empty area inside (a HUD) stretches, and its content is anchored within it;
 - artboards of the largest size in the document are full screens and stretch to their parent in Unity. Smaller artboards
   are popups and widgets that keep their size (add `[stretch]` to the artboard's name to change that).
 
@@ -257,7 +258,7 @@ Every import of a `.affui` updates `<Screen>.prefab` in place, matching objects 
 exporter keeps in each Affinity layer):
 
 - **Updated from the design:** object names, order and parents, `RectTransform` layout, and the `Image`,
-  `TextMeshProUGUI`, `CanvasGroup`, `AffinityCover`, `AffinityTextGradient` and `AffinityFill` components, and the target and the sprites of a
+  `TextMeshProUGUI`, `CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityTextHighlight` and `AffinityFill` components, and the target and the sprites of a
   `Button`. New layers are added; removed layers are deleted with everything under them.
 - **Kept:** everything in Prefab Variants (property overrides, added components and children, active state), and
   components or children added to the base prefab itself. Listeners, colours, navigation and **Interactable** of a `Button` are yours
@@ -335,6 +336,9 @@ projects the feature does nothing.
 - Different font families inside one text layer are drawn with the first run's font (weights and italics of the same family are fine).
 - Frames that justify their text vertically keep its lines together at the top, and the report says so. The other vertical alignments work
   (since 1.2).
+- Justified text can wrap at another word, because TextMesh Pro squeezes a line by up to 5% to fit one more.
+- Outlines, strokes and shadows of live text grow with the letters. In a text with several font sizes they are right for the average letter.
+- Text with a stroke on some of its letters, or with a stroke and an outline effect, becomes a sprite.
 - A paragraph that has several font sizes and is too long for one line can have slightly larger distances between its lines.
 - URP gamma UI: Screen and Multiply directly over the 3D scene (with no UI background under them) are approximated;
   scene HDR values under the UI are clamped to 1; other UI shaders blend in linear space inside the buffer.

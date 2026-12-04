@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap } = new Function(`${block}\nreturn { ${names} };`)();
 
 const changes = source.match(/\/\/ <changes>[\s\S]*?\/\/ <\/changes>/)[0];
 
@@ -279,6 +279,23 @@ const tests = {
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 1), false);
     assert.equal(onSameGrid({ x: 10.75, y: 20, w: 100, h: 40 }, normal, 2), true); // half a pixel of the document is one of the sprite
     assert.equal(onSameGrid({ x: 10.25, y: 20, w: 100.4, h: 40 }, normal, 1), false);
+  },
+  'a HUD has a large empty area, a window has none'() {
+    const screen = { x: 0, y: 0, w: 1600, h: 900 }, box = (x, y, w, h) => ({ x, y, w, h });
+    const wideBar = box(300, 0, 1000, 80), cards = box(0, 120, 260, 340), quest = box(1150, 420, 450, 480), counter = box(620, 110, 420, 160);
+    assert.equal(hasHole([wideBar, cards, quest, counter], screen), true); // the bar lies above all columns
+    assert.equal(hasHole([box(0, 0, 1600, 900), cards, quest], screen), false); // a background
+    const row = [0, 1, 2, 3].map((i) => box(i * 410, 200, 370, 500));
+    assert.equal(hasHole([...row, box(400, 0, 800, 150), box(500, 750, 600, 150)], screen), false);
+    assert.equal(hasHole([box(0, 0, 1600, 120), box(200, 160, 1200, 560), box(500, 780, 600, 120)], screen), false); // a title, a panel, buttons
+  },
+  'the largest gap between boxes'() {
+    const area = { x: 10, y: 20, w: 100, h: 100 }, box = (x, y, w, h) => ({ x, y, w, h });
+    assert.equal(largestGap([], area), 10000);
+    assert.equal(largestGap([area], area), 0);
+    assert.equal(largestGap([box(10, 20, 100, 40)], area), 6000);
+    assert.equal(largestGap([box(50, 60, 20, 20)], area), 4000); // a strip on one side of the box in the middle
+    assert.equal(largestGap([box(-50, -50, 500, 90), box(500, 500, 10, 10)], area), 8000); // boxes reach out of the area
   },
   'spaces between paragraphs'() {
     const gaps = (settings) => { const g = paragraphSpacing({ before: 30, after: 12, sum: false, beforeMode: 'OnlyBetweenParagraphs', sameStyle: null, ...settings }); return [g.between, g.top || 0]; };

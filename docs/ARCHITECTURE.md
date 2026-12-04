@@ -71,6 +71,10 @@ how much of it is opaque. From the bottom up, the scene is:
 When an opaque painting is the topmost layer, it is a reference picture laid over the UI: it is skipped with a warning, and the
 layers below it are exported. The rules are in `sceneEnd` and tested by `tools/test-anchors.mjs`.
 
+Fill layers have no limits: the exact box of the SDK is as invalid as that of an empty pixel layer, but their visible box is the page
+(`endlessBox`). They are rendered as the whole screen. Between paintings a fill layer belongs to the scene; at the end of the row it
+darkens the scene for the UI and is exported.
+
 ### Anchors
 
 The SDK has no getter for layer constraints, so anchors are inferred from the boxes of the elements, without their shadows
@@ -85,8 +89,9 @@ apply to the top level of a full screen and, recursively, to groups that change 
 3. A cluster within 10% of one edge, and more than twice as far from the other, belongs to that **edge**. At an edge, the
    other axis follows the nearest third of the screen; away from all edges both axes are **centred**. Clusters larger than
    80% of an axis are centred on it.
-4. A container group covering at least 80% of an axis stretches on it when there is a gap of at least 15% between its
-   layers (a HUD). It is clustered by its layers, not by its empty bounding box.
+4. A container group covering at least 80% of an axis stretches on it when there is a gap between its layers (a HUD): an empty
+   strip of at least 15% from one side to the other, or an empty rectangle of at least 30% of its area. It is clustered by its
+   layers, not by its empty bounding box.
 5. Tags win, and also move the untagged members of the cluster.
 
 Decoration runs are split by the same rules: one sprite per anchor, as long as overlapping layers keep their order. A layer
@@ -259,7 +264,7 @@ it the element keeps its distance to the parent's top-left corner.
   "textKind": "art|frame",                   // art text: rect is the text box; frame text: rect is the frame
   "text": "full text, \n between paragraphs",
   "runs": [ { "text": "...", "font": { "ps": "...", "family": "...", "weight": 700, "italic": false },
-              "size": 42, "tracking": 0, "colour": "#..." } ],
+              "size": 42, "tracking": 0, "colour": "#...", "highlight": "#..." } ],   // highlight optional (since 1.2)
   "align": "Left|Centre|Right|JustifyLeft|...",
   "valign": "Middle|Bottom",                 // optional, frames only (since 1.2)
   "leading": { "type": "RelativeToIdeal|...", "relative": 1, "absolute": 0, "modern": true,
@@ -295,7 +300,7 @@ names and hierarchy path, which Unity recomputes on every import (explicit ident
 ignored): a renamed or regrouped layer would get new file ids and drop the overrides of Prefab Variants. A regular
 prefab stores its file ids, so the sync matches objects by `AffinityNode.id`, creates missing ones, deletes removed
 ones, re-parents and re-orders, and copies the layout and the design components (`Image`, `TextMeshProUGUI`,
-`CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
+`CanvasGroup`, `AffinityCover`, `AffinityTextGradient`, `AffinityTextHighlight`, `AffinityNode`) from the template. Anything else on the prefab is left alone.
 
 **Nested prefabs.** A group with `prefab` is an instance of `Components/<Name>.prefab` in the folder of the screens. `AffuiPrefabSync` first
 updates these prefabs from the groups that define them, inner ones before outer ones, like it updates a screen. Then it writes the screens:
@@ -357,9 +362,15 @@ Template contents:
   kerning turned off: the kerning pairs of dynamic font assets can carry garbage lookup flags, which make TMP ignore the
   character spacing between them. Paragraph spacing maps to `paragraphSpacing`; see [Lines of text](#lines-of-text) for where
   the lines lie. Effects map to the TMP SDF material: outer shadow / glow
-  → underlay, outline → outline (plus face dilate when the stroke is outside), with sizes converted from pixels to SDF
-  units (`samplingPointSize / (gradientScale × fontSize)` per pixel). The underlay cannot reach further than the padding of the
+  → underlay, outline and the stroke of letters → outline, with sizes converted from pixels to SDF
+  units (`samplingPointSize / (gradientScale × fontSize)` per pixel). TMP draws an outline on both sides of the edge, so it gets
+  half of the width, and the face dilate moves the edge outside or inside by the same amount. The underlay cannot reach further than the padding of the
   font atlas, so the opacity of a glow is set to give the average of `near` close to the letters.
+- **highlight** → `<mark>` tags and an `AffinityTextHighlight` component. TMP adds the quads of highlights after those of the letters,
+  and without a scale for the distance field, which makes them half transparent. The component sets the scale and changes the order
+  of the triangles whenever TMP builds the mesh, so the letters are drawn last.
+- **justified text** → `Justified`, or `Flush` when the last lines are justified, too. For last lines in the middle or on the right, the
+  importer finds where the last line of every paragraph starts, with the widths of the glyphs, and puts an `<align>` tag there.
 - **gradient** → a material with a ramp texture (keyword `AFFINITY_GRADIENT` of the text shader) and an `AffinityTextGradient`
   component, which writes every vertex's position on the gradient into the second UV channel whenever TMP builds the mesh. The
   gradient belongs to the rect, so it stays in place when code changes the text. TMP's own vertex gradient is not used: it
@@ -390,6 +401,6 @@ get different results for anything translucent. `AffinityGammaUIFeature` (URP 17
 
 The repository's tools compare Affinity's `_preview.png` with a render of the imported prefab
 (`unity/harness`, `tools/png-compare.mjs`). Mean difference on two real screens of 3840×2160: 0.61/255 (a choice screen with
-large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.52/255 and 1.43/255. Compression and
+large cards) and 0.24/255 (a battle HUD over a painted scene); on the demo screens 1.16/255 and 1.24/255. Compression and
 reduced sprites account for 0.01 to 0.2 of that. A Linear URP project with
 the gamma UI feature gives the same within 0.03/255.
