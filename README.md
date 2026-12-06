@@ -4,13 +4,12 @@ Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity
 
 | Affinity | Unity |
 |---|---|
-| ![The demo screen in Affinity](docs/images/demo-affinity.png) | ![The same screen as a Unity prefab](docs/images/demo-unity.png) |
+| ![A screen of a game in Affinity](docs/images/game-affinity.jpg) | ![The same screen as a Unity prefab](docs/images/game-unity.jpg) |
 
-The same prefab on screens of other proportions:
+A screen of a game in development, drawn in Affinity at 3840×2160 over a picture of the game, and the prefab that Unity made of it. The
+mean difference between the two is 0.61 of 255. The same prefab on screens of other proportions, without the picture of the game:
 
-![On a phone, 2340×1080](docs/images/demo-unity-phone.png) ![On a tablet, 1440×1080](docs/images/demo-unity-tablet.png)
-
-The spark behind the title is an Add layer over a bright area, one of the known [limitations](#limitations).
+![On a phone, 2340×1080](docs/images/game-unity-phone.jpg) ![On a tablet, 1440×1080](docs/images/game-unity-tablet.jpg)
 
 - **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, rotation, highlights and the stroke of letters (all since 1.2), shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
