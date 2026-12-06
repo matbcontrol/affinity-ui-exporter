@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-06
 
 ### Added
 
@@ -16,6 +16,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
   **Export a preview image** (`exportPreview`) to compare. Documents that saved this setting in the dialog keep it.
 - The colours of texts are analysed about three times as fast, with the same results. The rest of an export is Affinity
   rendering the sprites; `docs/ARCHITECTURE.md` lists where the time goes.
+
+### Updating from 1.2.0
+
+- Unity: change `#v1.2.0` to `#v1.3.0` in the git URL of the package, or update it in the Package Manager if it came from OpenUPM.
+  Nothing changes in the prefabs: this version is about the exporter.
+- Affinity: delete "Unity UI Exporter" in the Scripts Library (right click, **Delete Script...**) and import the new file. Turn on
+  **Export a preview image** in the dialog if you compare Unity with Affinity; documents that saved the setting keep it.
 
 ## [1.2.0] - 2026-12-04
 
