@@ -161,6 +161,26 @@ const tests = {
     assert.equal(fitPaint(pixels((x, y) => [Math.hypot(x - 100, y - 30) * 2, 0, 0])), null); // radial
     assert.equal(fitPaint(pixels((x) => (Math.floor(x / 10) % 2 && x % 10 < 5 ? [255, 0, 0] : [0, 0, 255])).map((p, i) => ({ ...p, c: i % 3 ? p.c : [0, 255, 0] }))), null); // noise
   },
+  'a colour of a polyline is found by halving, as by walking along it'() {
+    // the walk that colourAt did before: the first point after the first one that is not before t, or the last point
+    const walked = (line, t) => {
+      let i = 1;
+      while (i < line.length - 1 && line[i][0] < t) i++;
+      if (line.length === 1) return line[0][1];
+      const [a, b] = [line[i - 1], line[i]];
+      const f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1)));
+      return a[1].map((v, k) => v + (b[1][k] - v) * f);
+    };
+    let seed = 7;
+    const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+    for (let n = 1; n <= 50; n++) {
+      const line = [];
+      for (let k = 0, at = random() * 0.1; k < n; k++, at += random() < 0.2 ? 0 : random() * 0.05) line.push([at, [random() * 255, random() * 255, random() * 255]]);
+      for (const t of [-1, 0, 2, NaN, ...line.map((p) => p[0]), ...Array.from({ length: 20 }, () => random() * 1.2 - 0.1)]) {
+        assert.deepStrictEqual(colourAt(line, t), walked(line, t), `${n} points, at ${t}`); // equal points too
+      }
+    }
+  },
   'without inference only tags count'() {
     assert.deepEqual(anchors([item(0, 0, W, H), item(1680, 30, 200, 80), item(1680, 960, 200, 80, { tag: parseAnchorTags({ anchor: 'bottom-right' }) })], false),
       ['start/start', 'start/start', 'end/end']);

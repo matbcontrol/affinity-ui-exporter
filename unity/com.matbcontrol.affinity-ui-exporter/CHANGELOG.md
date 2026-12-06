@@ -2,6 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com), the versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+
+- `_preview.png` is not exported by default any more: it took about a fifth of the time, and Unity does not use it. Turn on
+  **Export a preview image** (`exportPreview`) to compare. Documents that saved this setting in the dialog keep it.
+- The colours of texts are analysed about three times as fast, with the same results. The rest of an export is Affinity
+  rendering the sprites; `docs/ARCHITECTURE.md` lists where the time goes.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added

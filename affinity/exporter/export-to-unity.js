@@ -7,7 +7,7 @@
 // Output: <export folder>/<name>/, for each screen (every visible artboard, or the whole spread without artboards):
 //   <Screen>.affui                  layout (JSON, format v1, see docs/ARCHITECTURE.md)
 //   <Screen>_assets~/*.png          baked sprites (the "~" keeps Unity from importing the folder by itself)
-//   <Screen>_assets~/_preview.png   render of the whole screen, reference for visual comparison
+//   <Screen>_assets~/_preview.png   with exportPreview: render of the whole screen, reference for visual comparison
 // The Unity package imports each .affui and keeps a <Screen>.prefab next to it in sync.
 //
 // What it does:
@@ -66,7 +66,7 @@ const CONFIG = {
   writeIds: true,
   idKey: 'unity.id',
   autoMockCoverage: 0.9, // pictures covering >= 90% of the screen can belong to the mock-up scene behind the UI
-  exportPreview: true,
+  exportPreview: false, // _preview.png, the whole screen as Affinity draws it, for comparing; it takes about a fifth of the time
   autoAnchors: true, // infer anchors from the layout; false = only [anchor:...] / [stretch] tags, the rest top-left
 };
 
@@ -1194,24 +1194,37 @@ function fitPaint(points) {
   const same = points.filter((p) => channels.every((k) => Math.abs(p.c[k] - middle[k]) <= 2));
   if (same.length >= 0.97 * points.length) return { colour: middle };
 
-  // colours along a direction as a polyline through the averages of equal parts, and how far the points are off it
+  // colours along a direction as a polyline through the averages of equal parts, and how far the points are off it.
+  // This runs for every point in some 60 directions, so it uses plain loops (in the order and with the sums of the array methods).
   const along = (degrees, parts, points, range = null) => {
     const direction = [Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180)];
-    const at = points.map((p) => p.x * direction[0] + p.y * direction[1]);
+    const n = points.length, at = new Array(n);
+    for (let i = 0; i < n; i++) at[i] = points[i].x * direction[0] + points[i].y * direction[1];
     let [start, end] = range || [Infinity, -Infinity];
-    if (!range) for (const v of at) { start = Math.min(start, v); end = Math.max(end, v); }
+    if (!range) for (let i = 0; i < n; i++) { start = Math.min(start, at[i]); end = Math.max(end, at[i]); }
     const sums = Array.from({ length: parts }, () => [0, 0, 0, 0, 0]); // count, position, r, g, b
-    at.forEach((v, i) => {
-      const s = sums[Math.min(parts - 1, Math.floor((v - start) / (end - start) * parts))];
-      s[0]++; s[1] += v;
-      for (const k of channels) s[2 + k] += points[i].c[k];
-    });
+    for (let i = 0; i < n; i++) {
+      const v = at[i], s = sums[Math.min(parts - 1, Math.floor((v - start) / (end - start) * parts))], c = points[i].c;
+      s[0]++; s[1] += v; s[2] += c[0]; s[3] += c[1]; s[4] += c[2];
+    }
     const line = sums.filter((s) => s[0]).map((s) => [(s[1] / s[0] - start) / (end - start), channels.map((k) => s[2 + k] / s[0])]);
-    const errors = at.map((v, i) => {
-      const c = colourAt(line, (v - start) / (end - start));
-      return Math.sqrt(channels.reduce((q, k) => q + (points[i].c[k] - c[k]) ** 2, 0));
-    });
-    return { degrees, direction, start, end, line, errors, rms: Math.sqrt(errors.reduce((s, v) => s + v * v, 0) / errors.length) };
+    // the distance of every point from colourAt(line, its position)
+    const errors = new Array(n);
+    let squares = 0;
+    for (let i = 0; i < n; i++) {
+      const p = points[i].c;
+      let c0, c1, c2;
+      if (line.length === 1) [c0, c1, c2] = line[0][1];
+      else {
+        const t = (at[i] - start) / (end - start), j = segmentEnd(line, t), a = line[j - 1], b = line[j];
+        const f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1))), ca = a[1], cb = b[1];
+        c0 = ca[0] + (cb[0] - ca[0]) * f; c1 = ca[1] + (cb[1] - ca[1]) * f; c2 = ca[2] + (cb[2] - ca[2]) * f;
+      }
+      const e = Math.sqrt(0 + (p[0] - c0) ** 2 + (p[1] - c1) ** 2 + (p[2] - c2) ** 2);
+      errors[i] = e;
+      squares += e * e;
+    }
+    return { degrees, direction, start, end, line, errors, rms: Math.sqrt(squares / n) };
   };
   let best = null;
   const search = (from, to, step, parts) => { for (let d = from; d <= to; d += step) { const r = along(d, parts, points); if (!best || r.rms < best.rms) best = r; } };
@@ -1247,11 +1260,22 @@ function fitPaint(points) {
   return { direction: best.direction, start: best.start, end: best.end, stops: [line[0], ...simplify(0, line.length - 1)] };
 }
 
+// The end of the part of a polyline [[position, colour], ...] that holds a position: the first point after the first one that is
+// not before it, or the last point. The positions go up, so it halves the search.
+function segmentEnd(line, t) {
+  let lo = 1, hi = line.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (line[mid][0] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 // colour of a polyline [[position, colour], ...] at a position
 function colourAt(line, t) {
-  let i = 1;
-  while (i < line.length - 1 && line[i][0] < t) i++;
   if (line.length === 1) return line[0][1];
+  const i = segmentEnd(line, t);
   const [a, b] = [line[i - 1], line[i]];
   const f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0] || 1)));
   return a[1].map((v, k) => v + (b[1][k] - v) * f);
