@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync(new URL('../affinity/exporter/export-to-unity.js', import.meta.url), 'utf8');
 const block = source.match(/\/\/ <anchors>[\s\S]*?\/\/ <\/anchors>/)[0];
-const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap';
-const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap } = new Function(`${block}\nreturn { ${names} };`)();
+const names = 'assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap, keptSprites';
+const { assignAnchors, splitByAnchor, parseAnchorTags, hasHole, parseSliceTag, sceneEnd, fitPaint, colourAt, blended, drawOver, looksNormal, effectLook, parseFillTag, replacesNormal, onSameGrid, parsePrefabTag, uprightBox, turnBack, paragraphSpacing, frameAlignment, largestGap, keptSprites } = new Function(`${block}\nreturn { ${names} };`)();
 
 const changes = source.match(/\/\/ <changes>[\s\S]*?\/\/ <\/changes>/)[0];
 
@@ -408,6 +408,31 @@ const tests = {
   },
   'layers of the same place stay one sprite'() {
     assert.deepEqual(splitByAnchor([item(700, 400, 50, 50), item(900, 500, 50, 50), item(1100, 600, 50, 50)], W, H), [[0, 1, 2]]);
+  },
+  'an export of the selected layers keeps the pictures of the others'() {
+    const box = (x, y, w = 100, h = 40) => ({ x, y, w, h });
+    const sprite = (key, more = {}) => ({ key, family: key, touched: false, persistent: true, base: box(10, 10), whole: false, ...more });
+    const earlier = new Map([
+      ['a', { base: box(10, 10), whole: false }], ['b', { base: box(10, 10), whole: false }], ['screen', { base: box(10, 10), whole: true }],
+      ['fill', { base: null, whole: true }], ['state', { base: box(10, 10), whole: true }],
+    ]);
+    const kept = (...items) => [...keptSprites(items, earlier)].sort();
+    assert.deepEqual(kept(sprite('a'), sprite('b')), ['a', 'b']);
+    assert.deepEqual(kept(sprite('a', { touched: true }), sprite('b')), ['b']); // selected
+    assert.deepEqual(kept(sprite('a', { persistent: false })), []); // a new id: maybe another layer
+    assert.deepEqual(kept(sprite('new')), []); // not in the last export
+    assert.deepEqual(kept(sprite('a', { base: box(300, 200) })), ['a']); // moved: the same picture in another place
+    assert.deepEqual(kept(sprite('a', { base: box(10, 10, 120, 40) })), []); // another size: changed
+    assert.deepEqual(kept(sprite('a', { base: null })), []);
+    assert.deepEqual(kept(sprite('a', { whole: true })), []); // a picture of the whole screen now, a sprite before
+    assert.deepEqual(kept(sprite('screen', { whole: true }), sprite('fill', { whole: true, base: null })), ['fill', 'screen']);
+    assert.deepEqual(kept(sprite('screen', { whole: true, base: box(11, 10) })), []); // a picture of the whole screen cannot move
+    assert.deepEqual(kept(sprite('state')), ['state']); // drawn as the whole screen to match its button, as before
+    assert.deepEqual(kept(sprite('state', { base: box(20, 10) })), []);
+    assert.deepEqual(kept(sprite('a'), sprite('a'), sprite('b')), ['b']); // two layers of the same path and id: which is which?
+    // a family is rendered together: a button and its state
+    assert.deepEqual(kept(sprite('a', { family: 'button' }), sprite('state', { family: 'button', touched: true }), sprite('b')), ['b']);
+    assert.deepEqual(kept(sprite('a', { family: 'button' }), sprite('state', { family: 'button' }), sprite('b', { touched: true })), ['a', 'state']);
   },
 };
 

@@ -113,11 +113,18 @@ draws a substitute, and the preview and any baked text use the wrong font. The e
 
 Options (the dialog, `--set key=value`, or `CONFIG` at the top of the script): `outputFolder`, `exportName` (folder
 name, and the screen name of a document without artboards), `artboards` (names of the artboards to export; all by
-default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
+default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, `autoAnchors`, `exportPreview`, `onlySelected`, `documentTitle`, `dialog`.
 
 A screen of 3840×2160 with many effects takes about a minute, most of it in Affinity rendering the sprites. `_preview.png` renders
 the whole screen once more, about a fifth of that time, and Unity does not use it, so it is off by default. Turn on **Export a
 preview image** to compare Unity with Affinity.
+
+To change a part of a screen, select its layers and turn on **Render only the selected layers again** (`onlySelected`). The
+sprites of these layers, and of the layers inside and around them, are rendered again; the others come from the last export into
+the same folder, which lists them in `<Screen>_assets~/_sprites.json`. A new layer, a layer of another size, a layer without a
+`unity.id` tag and a moved picture of the whole screen are rendered anyway, and a moved sprite gets its new place. A change that
+keeps the size, like another colour, is not noticed, so select every layer you changed. On the screen above, a new picture of one
+card took 16 s instead of 35 to 57 s, and an export with nothing selected 5 s.
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not. Glows with a blend mode are

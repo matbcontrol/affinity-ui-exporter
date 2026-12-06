@@ -8,6 +8,7 @@
 //   <Screen>.affui                  layout (JSON, format v1, see docs/ARCHITECTURE.md)
 //   <Screen>_assets~/*.png          baked sprites (the "~" keeps Unity from importing the folder by itself)
 //   <Screen>_assets~/_preview.png   with exportPreview: render of the whole screen, reference for visual comparison
+//   <Screen>_assets~/_sprites.json  the sprites, so that an export with onlySelected can keep those of other layers
 // The Unity package imports each .affui and keeps a <Screen>.prefab next to it in sync.
 //
 // What it does:
@@ -41,7 +42,7 @@ const { Buffer } = require('/buffer.js');
 const { Dialog, DialogResult } = require('/dialog.js');
 const { DocumentCommand, CompoundCommandBuilder } = require('/commands.js');
 const { File } = require('/fs.js');
-const { FileSystemApi } = require('affinity:fs');
+const { FileSystemApi, CopyOptions } = require('affinity:fs');
 const { NodeRenderingEngine, NodeRenderingEngineOptions, RasterFormat } = require('/rasterobject.js');
 const { NodeApi } = require('affinity:dom');
 const { Transform } = require('/geometry.js');
@@ -67,6 +68,7 @@ const CONFIG = {
   idKey: 'unity.id',
   autoMockCoverage: 0.9, // pictures covering >= 90% of the screen can belong to the mock-up scene behind the UI
   exportPreview: false, // _preview.png, the whole screen as Affinity draws it, for comparing; it takes about a fifth of the time
+  onlySelected: false, // render only the sprites of the selected layers again; the others come from the last export into the same folder
   autoAnchors: true, // infer anchors from the layout; false = only [anchor:...] / [stretch] tags, the rest top-left
 };
 
@@ -1272,6 +1274,26 @@ function segmentEnd(line, t) {
   return lo;
 }
 
+// Which sprites of the last export an export of the selected layers keeps. items: the sprites of this export, { key, family,
+// touched (a selected layer is one of its layers, or inside or around them), persistent (the layer had its id before this export),
+// base: the box of its layers without effects, or null, whole: it would be a picture of the whole screen }; earlier: key ->
+// { base, whole: it is one } from _sprites.json. A sprite is kept when nobody selected its layers and their box has the same size;
+// a picture of the whole screen cannot move, so there also the same place. The sprites of a family (a button and its states, a
+// layer and its effects, a sprite and the background below it) are rendered together, so that they keep matching.
+// -> the keys to keep
+function keptSprites(items, earlier) {
+  const count = new Map();
+  for (const it of items) count.set(it.key, (count.get(it.key) || 0) + 1);
+  const near = (a, b) => Math.abs(a - b) <= 0.01;
+  const sameBox = (a, b, place) => (!a || !b ? !a && !b : near(a.w, b.w) && near(a.h, b.h) && (!place || (near(a.x, b.x) && near(a.y, b.y))));
+  const fits = (it) => {
+    const old = earlier.get(it.key);
+    return !!old && !it.touched && it.persistent && count.get(it.key) === 1 && (!!old.whole || !it.whole) && sameBox(it.base, old.base, !!old.whole);
+  };
+  const redone = new Set(items.filter((it) => !fits(it)).map((it) => it.family));
+  return new Set(items.filter((it) => !redone.has(it.family)).map((it) => it.key));
+}
+
 // colour of a polyline [[position, colour], ...] at a position
 function colourAt(line, t) {
   if (line.length === 1) return line[0][1];
@@ -1855,6 +1877,41 @@ function writeText(path, text) {
   f.close();
 }
 
+// ---------------------------------------------------------------- sprites kept from the last export
+
+// What an export of the selected layers needs to know about the sprites of the last export: <Screen>_assets~/_sprites.json.
+const SPRITES_FILE = '_sprites.json';
+let picked = null; // ids of the selected layers, when only their sprites are rendered again
+
+// a selected layer is one of these, or lies inside or around them
+function touched(nodes) {
+  if (!picked) return true;
+  const inside = (n) => picked.has(String(n.nodeId)) || children(n).some(inside);
+  const around = (n) => {
+    for (let p = safe(() => n.parent, null); p; p = safe(() => p.parent, null)) if (picked.has(String(p.nodeId))) return true;
+    return false;
+  };
+  return nodes.some((n) => inside(n) || around(n));
+}
+
+// the box of layers without their effects, also of hidden ones: as long as its size stays, so does the picture, unless the layers
+// were changed, and then they are selected
+const baseBox = (nodes) => unionRects(nodes.map((n) => safe(() => (isBox(n.spreadBaseBox) ? rectOf(n.spreadBaseBox) : null), null)));
+
+// The sprites of the last export of the screen, moved to a folder of their own while the new ones are written:
+// { dir, sprites: key -> { key, file, rect, base, whole } }, or null
+function earlierSprites(assets) {
+  const list = safe(() => JSON.parse(File.readAll(assets + '/' + SPRITES_FILE).toString('utf8')), null);
+  if (!list || list.version !== 1 || list.scale !== CONFIG.bakeScale || list.screen[0] !== screen.w || list.screen[1] !== screen.h) {
+    warn(null, 'the folder holds no export of this screen in the same size and bakeScale, so all of its sprites are rendered', 'info');
+    return null;
+  }
+  const dir = assets.replace(/_assets~$/, '_earlier~'); // the "~" keeps Unity out of it too
+  if (safe(() => FileSystemApi.exists(dir), false)) FileSystemApi.removeAll(dir);
+  FileSystemApi.rename(assets, dir);
+  return { dir, sprites: new Map(list.sprites.map((s) => [s.key, s])) };
+}
+
 // Affinity only saves layers that are selected. A preview selects them, so the designer's selection stays.
 function exportNodes(doc, nodes, file, rect) {
   doc.executeCommand(DocumentCommand.createSetSelection(Selection.create(doc, nodes)), true);
@@ -2004,6 +2061,7 @@ function exportScreen(doc, dir, name) {
 
 function writeScreen(doc, dir, name) {
   const assets = dir + '/' + name + '_assets~';
+  const earlier = picked ? earlierSprites(assets) : null;
   // start from an empty assets folder so renamed runs do not leave stale sprites behind
   if (safe(() => FileSystemApi.exists(assets), false)) FileSystemApi.removeAll(assets);
   FileSystemApi.createDirectories(assets);
@@ -2038,12 +2096,45 @@ function writeScreen(doc, dir, name) {
     }
     r.file = fileFor(r.entry.name);
   }
+  const wholeScreen = { x: 0, y: 0, w: screen.w, h: screen.h };
+  const pictures = [...visible, ...[...glowing.values()].map((g) => g.run)]; // all sprites but the mock-ups
+  // what tells a sprite from the others in the next export: the id of its layer, its role, the paths of its layers
+  const isNew = new Set(pendingTags.map(([, id]) => id));
+  for (const r of pictures) {
+    const id = r.state ? r.of.entry.id : r.entry ? r.entry.id : idFor(r.nodes[0]);
+    const role = r.background ? 'background' : r.state ? 'state ' + r.state : r.entry ? 'sprite' : 'without effects';
+    r.key = [role, id, ...(r.background ? [] : r.nodes.map(pathOf))].join('|');
+    r.persistent = !isNew.has(id.split('-')[0]);
+    r.base = r.background ? wholeScreen : baseBox(r.nodes);
+    r.whole = !!(r.background || r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes) || r.nodes.some(endlessBox));
+    r.touched = r.background ? !picked || picked.has(String(screen.artboard.nodeId)) : touched(r.nodes);
+  }
+  // keep the sprites of layers that are not selected from the last export
+  const underlays = new Map(visible.filter((r) => r.underlay).map((r) => [r.underlay, r]));
+  const familyOf = (r) => (underlays.has(r) ? familyOf(underlays.get(r)) : r.state ? familyOf(r.of) : r.effect || !r.entry ? 'layer|' + String(r.nodes[0].nodeId) : r.key);
+  const keep = (r, old) => {
+    try {
+      if (old.file) FileSystemApi.copyFile(earlier.dir + '/' + old.file, assets + '/' + r.file, CopyOptions.OverwriteExisting); // none: not needed
+    } catch (e) {
+      return false; // rendered after all
+    }
+    // where the layers went, rounded as visibleRect rounds
+    const moved = (k) => (r.base && old.base && Math.abs(r.base[k] - old.base[k]) > 1e-6 ? Math.round((old.rect[k] + r.base[k] - old.base[k]) * 1000) / 1000 : old.rect[k]);
+    r.rect = old.whole ? wholeScreen : { ...old.rect, x: moved('x'), y: moved('y') };
+    r.whole = !!old.whole;
+    return true;
+  };
+  if (earlier) {
+    const kept = keptSprites(pictures.map((r) => ({ key: r.key, family: familyOf(r), touched: r.touched, persistent: r.persistent, base: r.base, whole: r.whole })), earlier.sprites);
+    for (const r of pictures) if (kept.has(r.key)) r.kept = keep(r, earlier.sprites.get(r.key));
+  }
   const render = (r) => {
-    const wholeScreen = { x: 0, y: 0, w: screen.w, h: screen.h }, path = assets + '/' + r.file;
+    const path = assets + '/' + r.file;
+    r.whole = !!(r.background || r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes) || r.nodes.some(endlessBox));
     if (r.background) {
       r.rect = wholeScreen;
       r.error = exportArtboardBackground(doc, path);
-    } else if (r.wholeScreen || needsSpreadRender(r.nodes) || hasArtboardFill(r.nodes) || r.nodes.some(endlessBox)) {
+    } else if (r.whole) {
       r.rect = wholeScreen;
       r.error = exportNodesAsSpread(doc, r.nodes, path);
     } else {
@@ -2051,7 +2142,9 @@ function writeScreen(doc, dir, name) {
       r.error = exportNodes(doc, r.nodes, path, r.rect);
     }
   };
-  const hiddenLayers = visible.flatMap((r) => (r.background ? [] : r.nodes)).filter((n) => safe(() => n.isVisible, true) === false);
+  for (const r of visible) if (!r.background && !r.effect) for (const n of r.nodes) collectBakedFonts(n);
+  const redo = [...glowing.values()].filter((g) => !g.run.kept);
+  const hiddenLayers = visible.filter((r) => !r.kept).flatMap((r) => (r.background ? [] : r.nodes)).filter((n) => safe(() => n.isVisible, true) === false);
   withShown(doc, hiddenLayers, () => {
     for (const r of visible) {
       if (!r.state) continue;
@@ -2060,10 +2153,9 @@ function writeScreen(doc, dir, name) {
       if (isGroup(r.alone) && containsLive(r.alone)) warn(r.alone, `text inside a [${r.state}] layer is baked; the label of the button stays above it`);
     }
     // first the layers of the whole screen without the effects that have sprites of their own
-    const layers = visible.filter((r) => !r.effect), changes = [];
+    const layers = visible.filter((r) => !r.effect && !r.kept), changes = [];
     for (const r of layers) {
       if (r.background) continue;
-      for (const n of r.nodes) collectBakedFonts(n);
       for (const c of effectChanges(r.nodes)) if (!changes.some((o) => sameEffect(o.effect, c.effect))) changes.push(c);
     }
     withEffects(doc, changes, () => {
@@ -2075,9 +2167,9 @@ function writeScreen(doc, dir, name) {
       }
     });
     // then the layers with such effects: without all of them, with the first ones, with the second ones...
-    const hidden = [...glowing.values()].flatMap((g) => effectChanges(g.run.nodes)).map((c) => (c.hide ? { ...c, keepBox: true } : c)); // all pictures cover the same area
-    withEffects(doc, hidden, () => [...glowing.values()].forEach((g) => render(g.run)));
-    for (let i = 0, shown; (shown = [...glowing.values()].map((g) => g.effects[i]).filter(Boolean)).length; i++) {
+    const hidden = redo.flatMap((g) => effectChanges(g.run.nodes)).map((c) => (c.hide ? { ...c, keepBox: true } : c)); // all pictures cover the same area
+    withEffects(doc, hidden, () => redo.forEach((g) => render(g.run)));
+    for (let i = 0, shown; (shown = redo.map((g) => g.effects[i]).filter(Boolean)).length; i++) {
       const others = hidden.filter((c) => !shown.some((r) => sameEffect(c.effect, r.effect)));
       const recoloured = shown.filter((r) => r.entry.blend === 'Normal').map(({ effect }) => ({ effect, colour: lookOf(effect, []).colour })).filter((c) => c.colour);
       withEffects(doc, others.concat(recoloured), () => shown.forEach(render));
@@ -2126,16 +2218,30 @@ function writeScreen(doc, dir, name) {
 
   // mock-ups and preview, for reference only
   const mockEntries = [];
-  for (const nodes of mocks) {
+  const mockPictures = mocks.map((nodes) => ({ nodes, key: ['mock', ...nodes.map(pathOf)].join('|'), touched: touched(nodes), persistent: true, base: baseBox(nodes), whole: nodes.length > 1 }));
+  const keptMocks = earlier ? keptSprites(mockPictures.map((m) => ({ ...m, family: m.key })), earlier.sprites) : new Set();
+  for (const m of mockPictures) {
+    const { nodes } = m;
     const name = nodes.length > 1 ? 'Scene' : cleanName(nodes[0]);
-    const file = `_mock_${String(mockEntries.length + 1).padStart(2, '0')}_${sanitize(name)}.png`;
-    let rect = nodes.length > 1 ? { x: 0, y: 0, w: screen.w, h: screen.h } : visibleRect(nodes);
-    if (!rect) continue;
-    // several layers as the whole screen, with the blend modes between them
-    if (nodes.length > 1) withScreenAlone(doc, nodes, false, () => exportScreenArea(doc, assets + '/' + file, false));
-    else exportNodes(doc, nodes, assets + '/' + file, rect);
-    mockEntries.push({ name, rect, image: file, scale: CONFIG.bakeScale });
+    m.file = `_mock_${String(mockEntries.length + 1).padStart(2, '0')}_${sanitize(name)}.png`;
+    if (keptMocks.has(m.key) && keep(m, earlier.sprites.get(m.key))) {
+      m.kept = true;
+    } else {
+      m.rect = nodes.length > 1 ? wholeScreen : visibleRect(nodes);
+      if (!m.rect) continue;
+      // several layers as the whole screen, with the blend modes between them
+      if (nodes.length > 1) withScreenAlone(doc, nodes, false, () => exportScreenArea(doc, assets + '/' + m.file, false));
+      else exportNodes(doc, nodes, assets + '/' + m.file, m.rect);
+    }
+    mockEntries.push({ name, rect: m.rect, image: m.file, scale: CONFIG.bakeScale });
   }
+  // for the next export of the selected layers
+  // a background below a sprite that is not opaque is left out, and stays out while its family is kept
+  const listed = [...pictures.filter((r) => r.rect && !r.error && (!(r.entry && r.entry.skip) || underlays.has(r))), ...mockPictures.filter((m) => m.rect)];
+  const once = listed.filter((r) => listed.filter((o) => o.key === r.key).length === 1);
+  writeText(assets + '/' + SPRITES_FILE, JSON.stringify({ version: 1, scale: CONFIG.bakeScale, screen: [screen.w, screen.h],
+    sprites: once.map(({ key, file, rect, base, whole, entry }) => ({ key, file: entry && entry.skip ? null : file, rect, base, whole })) }, null, 1));
+  if (earlier) safe(() => FileSystemApi.removeAll(earlier.dir), null);
   if (CONFIG.exportPreview) {
     withChange(doc, visibility(doc, shownLayers, false), () => visibility(doc, shownLayers, true),
       () => doc.export(assets + '/_preview.png', FileExportOptions.createWithPresetName('PNG'), screenArea(), screenPixels()));
@@ -2171,6 +2277,8 @@ function writeScreen(doc, dir, name) {
     bakes: count(tree, 'bake'),
     groups: count(tree, 'group'),
     mocks: mockEntries.length,
+    keptSprites: listed.filter((r) => r.kept).length,
+    renderedSprites: listed.filter((r) => !r.kept).length,
     warnings: report.filter((r) => r.level !== 'info').length,
     missingFonts: fonts.filter((f) => !f.installed).map((f) => f.ps),
   };
@@ -2227,6 +2335,9 @@ function askSettings(doc, spread, artboards) {
   const ids = options.addCheckBox('Store unity.id tags in the layers', saved.writeIds ?? CONFIG.writeIds).setIsFullWidth();
   const anchors = options.addCheckBox('Anchor elements by their position', saved.autoAnchors ?? CONFIG.autoAnchors).setIsFullWidth();
   const preview = options.addCheckBox('Export a preview image', saved.exportPreview ?? CONFIG.exportPreview).setIsFullWidth();
+  // not remembered: a selection is made for one export
+  const selected = safe(() => doc.selection.nodes.length, 0);
+  const only = options.addCheckBox(`Render only the selected layers again (${selected} selected), keep the other pictures`, CONFIG.onlySelected).setIsFullWidth();
   col.addGroup('Output').addStaticText('', 'Files go to <export folder>/<name>/. Inside a Unity project\'s Assets folder they import by themselves.').setIsFullWidth();
 
   if (!isOk(dlg.runModal())) return false;
@@ -2237,6 +2348,7 @@ function askSettings(doc, spread, artboards) {
   CONFIG.writeIds = ids.value;
   CONFIG.autoAnchors = anchors.value;
   CONFIG.exportPreview = preview.value;
+  CONFIG.onlySelected = only.value;
   // the default folder is not stored: it is a path of this user's machine
   const outputFolder = CONFIG.outputFolder === defaultOutputFolder() ? null : CONFIG.outputFolder;
   saveSettings(doc, spread, { outputFolder, exportName: CONFIG.exportName, bakeScale: CONFIG.bakeScale, artboards: CONFIG.artboards, writeIds: CONFIG.writeIds, autoAnchors: CONFIG.autoAnchors, exportPreview: CONFIG.exportPreview });
@@ -2246,7 +2358,10 @@ function askSettings(doc, spread, artboards) {
 function summary(result) {
   if (!result.ok) return result.cancelled ? null : 'Export failed: ' + result.error;
   const lines = [`Exported ${result.screens.length} screen(s) to ${result.dir}`];
-  for (const sc of result.screens) lines.push(`  ${sc.name}: ${sc.texts} live texts, ${sc.bakes} sprites${sc.warnings ? `, ${sc.warnings} warning(s)` : ''}`);
+  for (const sc of result.screens) {
+    const kept = sc.keptSprites ? ` (${sc.keptSprites} of the pictures from the last export)` : '';
+    lines.push(`  ${sc.name}: ${sc.texts} live texts, ${sc.bakes} sprites${kept}${sc.warnings ? `, ${sc.warnings} warning(s)` : ''}`);
+  }
   if (result.missingFonts.length) lines.push('Missing fonts (Affinity draws substitutes): ' + result.missingFonts.join(', '));
   if (result.layersOutsideArtboards.length) lines.push('Not exported, outside artboards: ' + result.layersOutsideArtboards.join(', '));
   if (result.idsWritten) lines.push(`${result.idsWritten} unity.id tag(s) written: save the document to keep them.`);
@@ -2261,6 +2376,7 @@ function main() {
   const spread = doc.currentSpread;
   const artboards = children(spread).filter(isArtboard).filter((a) => safe(() => a.isVisible, true) !== false && !tagsOf(a).mock);
   if (CONFIG.dialog && !askSettings(doc, spread, artboards)) return { ok: false, cancelled: true };
+  if (CONFIG.onlySelected) picked = new Set(safe(() => [...doc.selection.nodes], []).map((n) => String(n.nodeId))); // a Collection, not an array
   const wanted = CONFIG.artboards ? artboards.filter((a) => CONFIG.artboards.includes(cleanName(a))) : artboards;
   if (artboards.length && !wanted.length) return { ok: false, error: 'no artboard selected for export' };
 
@@ -2312,6 +2428,7 @@ function main() {
     skippedArtboards: artboards.filter((a) => !wanted.includes(a)).map(cleanName),
     layersOutsideArtboards: outsideArtboards,
     idsWritten: CONFIG.writeIds ? pendingTags.length : 0,
+    selectedLayers: picked ? picked.size : null,
     missingFonts: [...new Set(screens.flatMap((sc) => sc.missingFonts))],
     documentModified: safe(() => doc.isDirty, null),
   };
