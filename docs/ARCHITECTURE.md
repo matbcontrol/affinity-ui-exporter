@@ -133,8 +133,9 @@ The designer's history and selection stay as they are:
 - It does **not** use the visibility and the effects of a preview. These are changed for real (`changeForNow`), each time as one
   compound command, which is one step, and Affinity does not merge it with the step before. Afterwards the step is undone, the latest
   first. When the last step of the history is another one, commands that do the opposite are used instead.
-- The undone step could still be repeated, which would hide layers. Any new step drops it: the new ids, or else
-  `dropUndoneChanges`, which sets the selection that is there anyway.
+- "Redo" could still repeat the undone step, which would hide layers. After any new step it does not: the new ids, or else
+  `dropUndoneChanges`, which sets the selection that is there anyway. Affinity keeps undone steps as another future of the step before,
+  with an icon in the History panel.
 - A full history loses its oldest step with every command, also when the command is undone.
 
 ### Buttons and bars
@@ -211,7 +212,7 @@ spread), Y down. Element ids are unique across all screens of a document. Colour
 {
   "format": "affui",
   "version": 1,
-  "generator": "Unity UI Exporter for Affinity 1.1.0",
+  "generator": "Unity UI Exporter for Affinity 1.2.0",
   "exportedAt": "2026-12-01T22:40:00.000Z",
   "source": { "title": "Screens", "path": "C:/.../Screens.af", "artboard": "Main menu" },   // artboard: null without artboards
   "screen": { "name": "Main_menu", "width": 3840, "height": 2160, "bakeScale": 1,

@@ -4,13 +4,12 @@ Moves UI screens from [Affinity by Canva](https://www.affinity.studio/) to Unity
 
 | Affinity | Unity |
 |---|---|
-| ![The demo screen in Affinity](docs/images/demo-affinity.png) | ![The same screen as a Unity prefab](docs/images/demo-unity.png) |
+| ![A screen of a game in Affinity](docs/images/game-affinity.jpg) | ![The same screen as a Unity prefab](docs/images/game-unity.jpg) |
 
-The same prefab on screens of other proportions:
+A screen of a game in development, drawn in Affinity at 3840×2160 over a picture of the game, and the prefab that Unity made of it. The
+mean difference between the two is 0.61 of 255. The same prefab on screens of other proportions, without the picture of the game:
 
-![On a phone, 2340×1080](docs/images/demo-unity-phone.png) ![On a tablet, 1440×1080](docs/images/demo-unity-tablet.png)
-
-The spark behind the title is an Add layer over a bright area, one of the known [limitations](#limitations).
+![On a phone, 2340×1080](docs/images/game-unity-phone.jpg) ![On a tablet, 1440×1080](docs/images/game-unity-tablet.jpg)
 
 - **Text stays live** (`TextMeshProUGUI`): content, font, size, per-run colours, tracking, alignment, paragraph spacing, rotation, highlights and the stroke of letters (all since 1.2), shadow, glow, outline and linear gradients.
 - **Decoration is baked by Affinity's own renderer**: frames, ornaments, glows, painted textures and anything with special blend modes. Baking is done from the vector source on every export, at the scale you choose.
@@ -23,7 +22,7 @@ The spark behind the title is an Add layer over a bright area, one of the known 
 
 [Русская версия](README.ru.md)
 
-> **Status: 1.1.** Tested with Affinity 3.3.3 on Windows, and with Unity 6000.0 and 6000.3 in the built-in pipeline and URP 17.
+> **Status: 1.2.** Tested with Affinity 3.3.3 on Windows, and with Unity 6000.0 and 6000.3 in the built-in pipeline and URP 17.
 > Nobody has tried it on macOS yet, and only Windows builds were run: on Android and WebGL only the texture formats were checked.
 
 Not affiliated with Canva. Affinity is a trademark of Canva.
@@ -44,7 +43,7 @@ You need Affinity 3.3 or newer and Unity 6 (6000.0 or newer).
 1. **Window → Package Manager → + → Install package from git URL**:
 
    ```
-   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.1.0
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0
    ```
 2. If the project has no TextMesh Pro resources yet: **Window → TextMeshPro → Import TMP Essential Resources**.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the folder that Affinity exported.
@@ -119,8 +118,8 @@ default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not. Glows with a blend mode are
 also switched off and on again during the export. These changes are undone at once, so your own steps stay in the undo history, and your
-selection stays, too (since 1.2; before, each change was a step). New ids are one step, and after an export there can be one step "Set
-current selection", which changes nothing. When the history is full, every change pushes out its oldest step.
+selection stays, too (since 1.2; before, each change was a step). New ids and changed settings of the dialog are one step each, and after an export there can be one
+step "Set current selection" or "Clear selection", which changes nothing. When the history is full, every change pushes out its oldest step.
 
 ### Layer name tags
 
@@ -234,7 +233,7 @@ in the `.affui` import settings (**Slice Uniform Sprites**).
 Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included).
 
 1. Install the package: **Window → Package Manager → + → Install package from git URL** with
-   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.1.0`
+   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0`
    (the version of the exporter you use; without `#v...` you get the newest, unreleased state)
    (or **Install package from disk** and pick `package.json`).
 2. Import TextMesh Pro's essential resources if the project has not done it yet.

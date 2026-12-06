@@ -960,8 +960,11 @@ namespace AffinityUIExporter.Editor
         private bool TryGetGlyph(TMP_FontAsset font, char c, out UnityEngine.TextCore.GlyphMetrics metrics)
         {
             if (TryGetOwnGlyph(font, c, out metrics)) return true;
-            var fallbacks = (font != null ? font.fallbackFontAssetTable : null) ?? new List<TMP_FontAsset>();
-            foreach (var other in fallbacks.Concat(TMP_Settings.fallbackFontAssets ?? new List<TMP_FontAsset>()).Append(TMP_Settings.defaultFontAsset))
+            if (font == null) return false;
+            IEnumerable<TMP_FontAsset> fallbacks = font.fallbackFontAssetTable ?? new List<TMP_FontAsset>();
+            // a new project has no settings until the "TMP Essential Resources" are imported
+            if (TMP_Settings.instance != null) fallbacks = fallbacks.Concat(TMP_Settings.fallbackFontAssets ?? new List<TMP_FontAsset>()).Append(TMP_Settings.defaultFontAsset);
+            foreach (var other in fallbacks)
                 if (other != null && other != font && TryGetOwnGlyph(other, c, out metrics)) return true;
             return false;
         }
