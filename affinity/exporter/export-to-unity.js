@@ -1,4 +1,4 @@
-// Unity UI Exporter for Affinity 1.2.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
+// Unity UI Exporter for Affinity 1.3.0 - exports UI screens from Affinity by Canva for Unity (uGUI).
 // https://github.com/matbcontrol/affinity-ui-exporter (MIT)
 //
 // Runs inside Affinity 3.3+ on the current document: from the Scripts Library (shows a settings dialog, remembers the
@@ -2256,7 +2256,7 @@ function writeScreen(doc, dir, name) {
   const bundle = {
     format: 'affui',
     version: 1,
-    generator: 'Unity UI Exporter for Affinity 1.2.0',
+    generator: 'Unity UI Exporter for Affinity 1.3.0',
     exportedAt: new Date().toISOString(),
     source: { title: doc.title, path: doc.path, artboard: screen.artboard ? cleanName(screen.artboard) : null },
     screen: { name, width: screen.w, height: screen.h, bakeScale: CONFIG.bakeScale, fill: screen.fill },

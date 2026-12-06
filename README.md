@@ -43,8 +43,10 @@ You need Affinity 3.3 or newer and Unity 6 (6000.0 or newer).
 1. **Window → Package Manager → + → Install package from git URL**:
 
    ```
-   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.3.0
    ```
+
+   Or from [OpenUPM](https://openupm.com/packages/com.matbcontrol.affinity-ui-exporter/): `openupm add com.matbcontrol.affinity-ui-exporter`.
 2. If the project has no TextMesh Pro resources yet: **Window → TextMeshPro → Import TMP Essential Resources**.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** and pick the folder that Affinity exported.
 4. Select the font files of the design in the project and choose **Assets → Affinity UI Exporter → Create TMP Font Asset and Map
@@ -244,7 +246,7 @@ in the `.affui` import settings (**Slice Uniform Sprites**).
 Requirements: Unity 6000.0 or newer, `com.unity.ugui` 2.0 (TextMesh Pro included).
 
 1. Install the package: **Window → Package Manager → + → Install package from git URL** with
-   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0`
+   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.3.0`
    (the version of the exporter you use; without `#v...` you get the newest, unreleased state)
    (or **Install package from disk** and pick `package.json`).
 2. Import TextMesh Pro's essential resources if the project has not done it yet.

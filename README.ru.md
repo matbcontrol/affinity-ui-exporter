@@ -38,8 +38,10 @@
 1. **Window → Package Manager → + → Install package from git URL**:
 
    ```
-   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0
+   https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.3.0
    ```
+
+   Или из [OpenUPM](https://openupm.com/packages/com.matbcontrol.affinity-ui-exporter/): `openupm add com.matbcontrol.affinity-ui-exporter`.
 2. Если в проекте ещё нет ресурсов TextMesh Pro: **Window → TextMeshPro → Import TMP Essential Resources**.
 3. **Tools → Affinity UI Exporter → Import Bundle Folder...** и выберите папку, которую экспортировала Affinity.
 4. Выделите в проекте файлы шрифтов макета и выберите **Assets → Affinity UI Exporter → Create TMP Font Asset and Map Entry**.
@@ -180,7 +182,7 @@ hpBar.GetComponent<AffinityFill>().value = hp / maxHp;
 Требования: Unity 6000.0 или новее, `com.unity.ugui` 2.0 (TextMesh Pro входит в него).
 
 1. Установить пакет: **Window → Package Manager → + → Install package from git URL** с адресом
-   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.2.0`
+   `https://github.com/matbcontrol/affinity-ui-exporter.git?path=/unity/com.matbcontrol.affinity-ui-exporter#v1.3.0`
    (версия та же, что у экспортёра; без `#v...` поставится самое новое, ещё не выпущенное состояние)
    (или **Install package from disk** и выбрать `package.json`).
 2. Импортировать TMP Essential Resources, если в проекте их ещё нет.
