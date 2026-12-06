@@ -54,7 +54,7 @@ Affinity's own renderer to bake whatever Unity cannot reproduce, so baked parts 
    generated and written back in one undo step.
 6. **Fonts**: every font used by live or baked text is checked against the fonts Affinity can see; missing fonts are
    reported as errors.
-7. **Write** `<Doc>.affui` and `_preview.png` (the whole spread, for visual comparison).
+7. **Write** `<Doc>.affui`, and with `exportPreview` also `_preview.png` (the whole spread, for visual comparison).
 
 ### The scene behind the UI
 
@@ -137,6 +137,25 @@ The designer's history and selection stay as they are:
   `dropUndoneChanges`, which sets the selection that is there anyway. Affinity keeps undone steps as another future of the step before,
   with an icon in the History panel.
 - A full history loses its oldest step with every command, also when the command is undone.
+
+### Time of an export
+
+`tools/profile-export.mjs` writes a copy of the exporter that times its functions and every export and command. On a screen of
+3840×2160 with three cards that have glows and shadows, an export took 52 to 62 s (the same export, run after run):
+
+- `doc.export` takes three quarters of it. Affinity renders the layers with their effects, 0.3 to 5 s per sprite, also for a
+  strip of 969×9 pixels; writing the file takes milliseconds. The area matters little: the area of the selection instead of the
+  whole screen saved a fifth of the time of those renders.
+- `_preview.png` renders the whole screen once more: 10 to 15 s, about a fifth of the export (3 of 12 s on a smaller screen). So it
+  is off by default.
+- After a command that changes the document, Affinity draws the open document again, and the next call waits for it: 1.5 to 3 s
+  after effects change, a few times per export. A document behind another one is not drawn, but a new document in front changes
+  the document the designer sees, and closing it took 5 s.
+- Pictures for the analysis (`NodeRenderingEngine`, up to 256 px) take about 3 s, JavaScript less than a second. `fitPaint`
+  avoids arrays in its loops and halves its way along the polyline, which makes it about three times as fast with the same results.
+
+What does not help: `exportAsync` and `executeCommandAsync` (Affinity runs exports one after the other, and commands wait for
+them), and a preview that hides all layers in the window (the next real command removes it).
 
 ### Buttons and bars
 

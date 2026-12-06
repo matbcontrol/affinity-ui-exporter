@@ -53,7 +53,7 @@ from a terminal, without pasting them into the editor:
 
 ```
 node tools/affinity-mcp.mjs run affinity/samples/create-demo-screen.js
-node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set exportName=Demo --set writeIds=false
+node tools/affinity-mcp.mjs run affinity/exporter/export-to-unity.js --set exportName=Demo --set writeIds=false --set exportPreview=true
 ```
 
 With `writeIds=false` the document gets no id tags. `node tools/affinity-mcp.mjs docs <folder> preamble` saves a page of the SDK documentation,
@@ -61,7 +61,7 @@ which must not be added to this repository.
 
 ## Comparing with Affinity
 
-Every export contains `_preview.png`, Affinity's own render of the screen. The harness renders the imported prefab at the same size.
+An export with `--set exportPreview=true` (**Export a preview image** in the dialog) contains `_preview.png`, Affinity's own render of the screen. The harness renders the imported prefab at the same size.
 Copy `unity/harness/*.cs` into `Assets/Editor` of a test project with the package and URP (`AffuiUrpHarness.cs` needs it), and run:
 
 ```

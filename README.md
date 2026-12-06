@@ -102,8 +102,8 @@ the pasteboard outside artboards are not exported (the result lists them).
 The output goes to `<export folder>/<name>/` (by default `Desktop/AffinityExport/<Document>/`), one pair per screen.
 Pick a folder inside a Unity project's `Assets` and the screens import by themselves on every export:
 - `<Screen>.affui`: layout (JSON);
-- `<Screen>_assets~/`: baked PNGs, `_preview.png` (reference render of the whole screen) and `_mock_*.png`
-  (mock-up backgrounds). The folder name ends with `~`, so Unity does not import it on its own.
+- `<Screen>_assets~/`: baked PNGs, `_mock_*.png` (mock-up backgrounds) and, with **Export a preview image**, `_preview.png`
+  (reference render of the whole screen). The folder name ends with `~`, so Unity does not import it on its own.
 
 The exporter writes `unity.id` tags into the layers, so the document becomes modified. **Save it** to keep the ids.
 
@@ -114,6 +114,10 @@ draws a substitute, and the preview and any baked text use the wrong font. The e
 Options (the dialog, `--set key=value`, or `CONFIG` at the top of the script): `outputFolder`, `exportName` (folder
 name, and the screen name of a document without artboards), `artboards` (names of the artboards to export; all by
 default), `bakeScale` (sprite pixels per document pixel, 0.5 to 4), `writeIds`, `autoAnchors`, `exportPreview`, `documentTitle`, `dialog`.
+
+A screen of 3840×2160 with many effects takes about a minute, most of it in Affinity rendering the sprites. `_preview.png` renders
+the whole screen once more, about a fifth of that time, and Unity does not use it, so it is off by default. Turn on **Export a
+preview image** to compare Unity with Affinity.
 
 Layers with Overlay-like blend modes are rendered as the whole screen with the other layers hidden for a moment, so the
 document background must be transparent (document setup); the exporter reports it when it is not. Glows with a blend mode are
