@@ -22,7 +22,7 @@ mean difference between the two is 0.61 of 255. The same prefab on screens of ot
 
 [Русская версия](README.ru.md)
 
-> **Status: 1.2.** Tested with Affinity 3.3.3 on Windows, and with Unity 6000.0 and 6000.3 in the built-in pipeline and URP 17.
+> **Status: 1.3.** Tested with Affinity 3.3.3 on Windows, and with Unity 6000.0 and 6000.3 in the built-in pipeline and URP 17.
 > Nobody has tried it on macOS yet, and only Windows builds were run: on Android and WebGL only the texture formats were checked.
 
 Not affiliated with Canva. Affinity is a trademark of Canva.
