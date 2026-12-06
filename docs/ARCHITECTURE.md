@@ -157,6 +157,29 @@ The designer's history and selection stay as they are:
 What does not help: `exportAsync` and `executeCommandAsync` (Affinity runs exports one after the other, and commands wait for
 them), and a preview that hides all layers in the window (the next real command removes it).
 
+### Export of the selected layers
+
+With `onlySelected`, the exporter analyses the whole screen as always but renders only the sprites of the selected layers again.
+Every export writes `<Screen>_assets~/_sprites.json`: the bake scale, the size of the screen, and for every sprite and mock-up
+
+```jsonc
+{ "key": "sprite|u1b9e0d5773ac|/Card/Frame",   // role | id of the layer | paths of the layers of the sprite
+  "file": "002_Frame.png", "rect": { ... },      // as in the .affui
+  "base": { "x": 856.7, "y": 603.8, "w": 646.8, "h": 1145.9 },  // the layers without effects (spreadBaseBox), also hidden ones
+  "whole": false }                               // a picture of the whole screen
+```
+
+The roles are `sprite`, `state hover` and the other states, `without effects`, `background` and `mock`. The next export with
+`onlySelected` moves the folder to `<Screen>_earlier~`, and `keptSprites` decides which pictures to copy back: those whose layers
+are not selected, not inside or around a selected layer, had their `unity.id` before, and still have a base box of the same size.
+A picture of the whole screen must also be in the same place; a sprite that moved gets its rect moved by the same distance. Sprites
+of one family are rendered together, so that they keep matching: a button and its states, a layer and the sprites of its effects,
+a sprite and the background below it. Only the rendered sprites need the document to change for a moment, so an export with a
+small selection also makes fewer changes.
+
+A change that keeps the base box, like another colour or a wider glow, is not noticed: the designer selects what they changed.
+Other bake scales or screen sizes, and folders without `_sprites.json`, render everything.
+
 ### Buttons and bars
 
 Buttons and bars are tagged, not guessed. A group with such a layer inside stays a container, because the layer needs an object of its

@@ -4,6 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com), the versions 
 
 ## [Unreleased]
 
+### Added
+
+- **Render only the selected layers again** (`onlySelected`): the sprites of the selected layers are rendered, the others come from
+  the last export into the same folder. New layers and layers of another size are rendered anyway. On a 3840×2160 screen with
+  three cards, one changed card took 16 s instead of 35 to 57 s.
+
 ### Changed
 
 - `_preview.png` is not exported by default any more: it took about a fifth of the time, and Unity does not use it. Turn on

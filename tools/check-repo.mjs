@@ -76,7 +76,7 @@ const checks = {
       const folder = `${dirname(f)}/${assetsFolder}/`;
       const present = new Set(files.filter((x) => x.startsWith(folder)).map((x) => x.slice(folder.length)));
       for (const x of used) if (!present.has(x)) problem(`${f}: ${x} is missing`);
-      for (const x of present) if (!used.has(x)) problem(`${folder}${x} is not used`);
+      for (const x of present) if (!used.has(x) && x !== '_sprites.json') problem(`${folder}${x} is not used`); // the list of the sprites for the next export
     }
   },
   'links between files work'() {
